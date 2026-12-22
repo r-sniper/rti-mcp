@@ -4,6 +4,7 @@ import { AuthoritySelector } from "../components/AuthoritySelector.js";
 import { Captcha } from "../components/Captcha.js";
 import { PortalForm } from "../components/PortalForm.js";
 import { checkFilledForm } from "../components/ValidationMessages.js";
+import type { Draft } from "../inputs.js";
 import { performAction } from "../utils/action.js";
 import { onPortal, type PortalContext } from "../utils/activity.js";
 import { named, pageContext } from "../utils/browserLog.js";
@@ -62,6 +63,12 @@ export class ApplicationPage {
   async enterRequest(text: string) {
     await this.form.fill(this.request, text);
     if (await this.request.inputValue() !== text) throw new Error("The portal changed the draft. Review the text before continuing.");
+  }
+
+  checkpoint(draft: Draft, email: string) {
+    const current = this.form.checkpoint();
+    return async () => await current() && await this.request.inputValue() === draft.text
+      && await this.authority.matches(draft.authority) && await this.applicant.matchesEmail(email);
   }
 
   validate() {

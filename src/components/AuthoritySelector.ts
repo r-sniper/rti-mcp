@@ -16,4 +16,8 @@ export class AuthoritySelector {
     await this.form.select(this.ministry, ministry);
     await this.form.select(this.authority, name);
   }
+
+  async matches({ ministry, name }: Authority) {
+    return await this.form.selected(this.ministry, ministry) && await this.form.selected(this.authority, name);
+  }
 }

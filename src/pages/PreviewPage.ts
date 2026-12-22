@@ -13,6 +13,7 @@ export class PreviewPage {
   private readonly request: Locator;
   private readonly makePayment: Locator;
   private readonly url: string;
+  private readonly submissions: number;
 
   private readonly context: PortalContext;
 
@@ -20,13 +21,21 @@ export class PreviewPage {
     this.context = pageContext(context, "PreviewPage");
     const { page, activity } = this.context;
     this.url = page.url();
+    this.submissions = activity.submissions;
     this.captcha = new Captcha(page, activity);
     this.request = ApplicationPage.requestField(page);
     this.makePayment = named(buttonOrLink(page, /^Make Payment$/i), "makePayment");
   }
 
   isCurrent() {
-    return onPortal(this.context.page) && this.context.page.url() === this.url;
+    return onPortal(this.context.page) && this.context.page.url() === this.url
+      && this.context.activity.submissions === this.submissions;
+  }
+
+  async challenge() {
+    if (!await this.captcha.isPresent()) return;
+    if (!await this.captcha.hasImageAndInput()) throw new ActionError("Complete the application security code in Chrome.");
+    return this.captcha.screenshot();
   }
 
   async enterCaptcha(answer: string) {
@@ -49,8 +58,8 @@ export class PreviewPage {
       captcha: true,
       confirmation: requestVisible ? { url: this.url, message: "Are you sure you want to submit RTI Request?" } : undefined,
     });
-    // Only a confirmed application CAPTCHA rejection can reopen this handoff.
-    if (previous && outcome === "captcha" && this.isCurrent()
+    // An explicit rejection can reload the same application URL.
+    if (previous && outcome === "captcha" && this.context.page.url() === this.url
       && await this.makePayment.isVisible() && await this.captcha.hasImageAndInput()
       && await this.request.isVisible() && await this.request.inputValue() === approvedText) {
       return this.captcha.refresh(previous);

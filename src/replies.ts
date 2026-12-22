@@ -5,11 +5,11 @@ export function reply(text: string) {
   return { content: [{ type: "text" as const, text }] };
 }
 
-const question = "How would you like to pay the ₹10 RTI application fee? Continuing submits the approved RTI request and opens the selected option. You authorize payment separately.";
+const question = "How would you like to pay the ₹10 RTI application fee? You authorize payment separately.";
 
 export function askMethod(formSupported: boolean) {
   if (!formSupported) {
-    return reply("Ask this single-choice question in chat and wait for the answer before calling select_payment again.\n"
+    return reply("Ask this single-choice question in chat and wait for the answer before calling make_payment again.\n"
       + question + "\n" + method.options.map((label, i) => (i + 1) + ". " + label).join("\n"));
   }
   const payment: ElicitRequest = {

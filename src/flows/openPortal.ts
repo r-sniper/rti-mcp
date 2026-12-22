@@ -15,8 +15,7 @@ export function undertaking(email: string) {
 }
 
 export async function openPortal(input: PortalInput) {
-  const { action, email, registration } = input;
-  if (action === "status" && !registration) throw new Error("Supply the registration number for View Status.");
+  const { action } = input;
 
   stage("opening Chrome");
   const session = await startSession(input);
@@ -28,7 +27,5 @@ export async function openPortal(input: PortalInput) {
     await new HomePage(session).openLookup(action);
   }
 
-  stage("preparing email verification");
-  await session.verification.email.prepare(email, action === "status" ? registration : undefined);
   return session;
 }
