@@ -17,6 +17,14 @@ export class RtiWorkflow {
   private verification?: RequestVerification;
   private filing?: Filing;
 
+  private clearSession() {
+    this.verification?.close();
+    this.confirmation = undefined;
+    this.verification = undefined;
+    this.session = undefined;
+    this.filing = undefined;
+  }
+
   async searchAuthority(query: string) {
     this.directory ??= await loadDirectory();
     return reply(JSON.stringify(search(this.directory, query)));
@@ -31,10 +39,7 @@ export class RtiWorkflow {
         return reply("Show these points verbatim with the intended request. Wait for explicit confirmation before calling login with the same email and internal acceptedUndertakingId "
           + this.confirmation.id + "\n\n" + undertaking(email));
       }
-      this.confirmation = undefined;
-      this.verification?.close();
-      this.session = undefined;
-      this.filing = undefined;
+      this.clearSession();
       this.session = await openPortal(input);
       this.verification = new RequestVerification(this.session);
     }
@@ -85,7 +90,10 @@ export class RtiWorkflow {
 
   async saveRecord() {
     stage("saving the RTI result");
-    if (!this.session) throw new Error("Open a request or lookup first.");
-    return reply(await saveRecord(this.session));
+    const session = this.session;
+    if (!session) throw new Error("Open a request or lookup first.");
+    const { message, complete } = await saveRecord(session);
+    if (complete && session === this.session) this.clearSession();
+    return reply(message);
   }
 }
