@@ -6,6 +6,12 @@
 - Keep it simple, silly.
 - Run a small initial smoke check if useful. Leave end-to-end testing to the user and do not add test files for now.
 
+## Workflow design
+
+- Design tools around browser workflow stages. Ask for choices only when the current screen needs them.
+- Let the same tool correct individual fields in place. Keep an approval only while the inputs it covers remain unchanged.
+- Check the status of an uncertain submission before retrying. Clear workflow state after confirmed completion.
+
 ## Browser automation
 
 Use the Page Object Model with composition. Follow the existing structure when adding or changing a workflow.
