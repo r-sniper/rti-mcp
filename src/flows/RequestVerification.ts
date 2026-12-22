@@ -18,6 +18,11 @@ export class RequestVerification {
   // An empty result means the verified application is open.
   async login(input: PortalInput): Promise<CallToolResult | undefined> {
     const { verification, action, email } = this.session;
+    // The user can finish in Chrome while chat still holds the email CAPTCHA.
+    if (this.challenge && await this.session.application.isOpen()) {
+      this.close();
+      return;
+    }
     if (!input.answer && (this.link || this.manual)) return this.wait();
 
     const current = verification.email.checkpoint();

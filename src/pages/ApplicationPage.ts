@@ -42,9 +42,13 @@ export class ApplicationPage {
     this.payment = named(buttonOrLink(page, /^(?:Make Payment|Pay(?: Now)?|Proceed to Payment|Payment Gateway)$/i), "payment");
   }
 
+  async isOpen() {
+    return onPortal(this.context.page) && await this.form.root.isVisible();
+  }
+
   async waitForForm(signal?: AbortSignal) {
     // Manual verification in Chrome may have succeeded after the private link stopped.
-    if (await this.form.root.isVisible()) return true;
+    if (await this.isOpen()) return true;
     signal?.throwIfAborted();
     try {
       await this.form.root.waitFor({ timeout: 35_000, signal });
