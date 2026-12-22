@@ -1,0 +1,94 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+
+const directory = join(homedir(), ".rti-mcp", "logs");
+export const debugEnabled = process.env.RTI_MCP_LOG_LEVEL === "debug" || process.argv.includes("--debug");
+type Fields = Record<string, string | number | boolean | undefined | { field: string; message: string }[]>;
+const calls = new AsyncLocalStorage<{ ref: string; tool: string; stage: string }>();
+
+// Verbatim portal messages belong in local debug events only. Keep tool inputs out of both levels.
+function write(level: "info" | "debug", event: string, fields?: Fields) {
+  const time = new Date().toISOString();
+  const entry = { time, level, pid: process.pid, ...calls.getStore(), event, ...fields };
+  try {
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    appendFileSync(join(directory, time.slice(0, 10) + ".jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
+  } catch {
+    // Logging must never interrupt a filing or write to the MCP stdout stream.
+    console.error("rti-mcp could not write its local log.");
+  }
+}
+
+export function info(event: string, fields?: Fields) {
+  write("info", event, fields);
+}
+
+export function debug(event: string, fields?: Fields) {
+  if (debugEnabled) write("debug", event, fields);
+}
+
+// Playwright call logs can echo typed values and the markup of matched inputs.
+function diagnosticText(text: string) {
+  return stripVTControlCharacters(text)
+    .replace(/(\b(?:fill|type|pressSequentially)\s*\(\s*)"(?:\\.|[^"\\])*"/gis, '$1"[redacted]"')
+    .replace(/(\bvalue=)(["']).*?\2/gi, '$1"[redacted]"');
+}
+
+export function errorDetails(error: unknown) {
+  if (!(error instanceof Error)) return { message: diagnosticText(String(error)) };
+  return {
+    error: error.name,
+    message: diagnosticText(error.message),
+    stack: error.stack && diagnosticText(error.stack.replace(error.message, "").trim()),
+  };
+}
+
+// Playwright's network listeners inherit the context that launched Chrome, even during later calls.
+export function network(event: string, fields: Fields) {
+  if (debugEnabled) calls.exit(() => write("debug", event, fields));
+}
+
+export function stage(name: string) {
+  const call = calls.getStore();
+  if (call) call.stage = name;
+  debug("stage.started", { stage: name });
+}
+
+export function logCalls(server: McpServer) {
+  info("server.started", { debug: debugEnabled });
+  const tools = new Set(["search_authority", "draft_rti", "open_portal", "submit_captcha", "file_rti", "select_payment", "save_record"]);
+  let sequence = 0;
+  server.server.use("tools/call", (request, context, next) => {
+    const name = request.params?.name;
+    const tool = typeof name === "string" && tools.has(name) ? name : "unknown";
+    const call = { ref: `RTI-${process.pid}-${++sequence}`, tool, stage: tool };
+    return calls.run(call, async () => {
+      const start = Date.now();
+      debug("tool.started");
+      let failed = true;
+      try {
+        const result = await next(request, context) as CallToolResult;
+        failed = !!result.isError;
+        if (failed && tool !== "draft_rti") {
+          const first = result.content[0];
+          if (first?.type === "text" && /^(?:page|locator|browserType|browserContext|frame)\.|^The operation was aborted due to timeout/.test(first.text)) {
+            const timeout = /timeout/i.test(first.text);
+            if (debugEnabled) debug("browser.error", errorDetails(first.text));
+            info("browser.failed", { timeout });
+            first.text = timeout
+              ? "The expected portal response or control did not appear in time. Check the existing window before retrying."
+              : "The browser could not complete this step. Check the existing window before retrying.";
+          }
+          result.content.push({ type: "text", text: `Stopped at ${call.stage}. Log reference ${call.ref}.` });
+        }
+        return result;
+      } finally {
+        info(failed ? "tool.failed" : "tool.returned", { durationMs: Date.now() - start });
+      }
+    });
+  });
+}

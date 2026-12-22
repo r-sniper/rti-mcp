@@ -1,0 +1,19 @@
+# Coding guidelines
+
+- No defensive coding.
+- Follow SOLID principles.
+- Code to interfaces. Give each class a single responsibility and keep it open for extension and closed for modification.
+- Keep it simple, silly.
+- Run a small initial smoke check if useful. Leave end-to-end testing to the user and do not add test files for now.
+
+## Browser automation
+
+Use the Page Object Model with composition. Follow the existing structure when adding or changing a workflow.
+
+- Keep MCP handlers in `src/index.ts` thin. Handle protocol details there and delegate the work to `src/flows/`.
+- Flows coordinate steps across pages and manage state such as the approved draft and active challenge. Use page and component methods. Keep selectors, DOM queries and browser waits out of flows.
+- Put each screen in `src/pages/`. A page owns its navigation, page-specific locators and actions, and composes the components on that screen.
+- Put reusable forms and widgets in `src/components/`. Scope child locators to their parent form or section. Keep selectors and interactions together so a markup change has one place to fix.
+- Reuse existing components before adding new ones. For example, `EmailForm` and `OtpForm` both use `Captcha`, and `ApplicantDetails` contains `AddressForm`. Keep simple fields as Playwright locators.
+- Prefer Playwright's native locators and auto-waiting. Keep shared browser helpers in `src/utils/`. Use `PortalActivity.ready()` for portal loading states and `performAction()` for clicks that must reach an expected destination. Avoid fixed sleeps.
+- Create each page's context with `pageContext(context, "PageName")` and pass its page, locators and activity to child components. Label controls with `named(locator, "field", "ComponentName")`. Keep operation logging in `src/utils/browserLog.ts` and extend its tracked methods when introducing a new Playwright operation.
