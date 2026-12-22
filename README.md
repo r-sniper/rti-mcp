@@ -52,6 +52,10 @@ Add a local stdio server named `rti-mcp`. Use `node` as the command and the copi
 
 Restart the client.
 
+## Using Chrome during a filing
+
+With chat verification, Chrome starts minimized. You can restore the window at any time. Validation messages and payment errors stay in chat. The server brings Chrome forward for a BPL certificate upload, for bank or card entry, or when you select **Choose in Chrome**. Direct Chrome verification and lookups open in the foreground.
+
 ## Diagnose a browser failure
 
 Add `--debug` after the path to `dist/index.js` in your MCP client configuration, or set `RTI_MCP_LOG_LEVEL=debug` for the server. Restart the server after changing the configuration or rebuilding the code.
@@ -66,5 +70,7 @@ Get-Content "$HOME/.rti-mcp/logs/*.jsonl" |
 ```
 
 The first failure usually identifies the specific Playwright operation. Enclosing actions such as a dropdown selection can report the same exception. Match `parentId` to `actionId` to follow nested operations. A `browser.action.cancelled` event can mean another wait finished first.
+
+For focus issues, the `browser.session` debug event includes the OS, Chrome version and requested background mode. A `bringToFront` operation records when the server asked Chrome to come forward. Please include the chat client and which window actually came forward at each step in a report.
 
 Debug logs can contain portal text, selectors and browser error details. Review them before sharing.

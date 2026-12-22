@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright-core";
 import type { PortalInput } from "./inputs.js";
 import { ApplicationPage } from "./pages/ApplicationPage.js";
 import { VerificationPage } from "./pages/VerificationPage.js";
 import { PortalActivity, type PortalContext } from "./utils/activity.js";
-import { browserAction } from "./utils/browserLog.js";
+import { openChrome } from "./utils/chrome.js";
 import { trackDownloads, type SaveDownload } from "./utils/downloads.js";
 
 export interface Session extends PortalContext {
@@ -20,11 +19,7 @@ export interface Session extends PortalContext {
 }
 
 export async function startSession({ action, email, verification }: PortalInput): Promise<Session> {
-  const browser = await browserAction({ page: "Chrome" }, "launch", () => chromium.launch({
-    channel: "chrome", headless: false,
-    args: action === "request" && verification === "chat" ? ["--start-minimized"] : [],
-  }));
-  const page = await browserAction({ page: "Chrome" }, "newPage", () => browser.newPage({ viewport: null }));
+  const { browser, page, showBrowser } = await openChrome(action === "request" && verification === "chat");
   const activity = new PortalActivity(page);
   const close = () => browser.close();
   process.stdin.once("end", close);
@@ -36,7 +31,7 @@ export async function startSession({ action, email, verification }: PortalInput)
   return {
     ...context, action, email, folder,
     saveDownload: trackDownloads(page, folder),
-    showBrowser: () => browserAction({ page: "Chrome" }, "bringToFront", () => page.bringToFront()),
+    showBrowser,
     verification: new VerificationPage(context),
     application: new ApplicationPage(context),
   };
