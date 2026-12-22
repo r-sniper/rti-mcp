@@ -8,13 +8,19 @@ import { PreviewPage } from "../pages/PreviewPage.js";
 import { SbiGatewayPage } from "../pages/SbiGatewayPage.js";
 import { reply } from "../replies.js";
 import type { Session } from "../session.js";
-import { ActionError, isTimeout } from "../utils/errors.js";
+import { isTimeout } from "../utils/errors.js";
 
 const captchaNotices = {
   changed: "The application CAPTCHA image changed before submission.",
   rejected: "RTI Online rejected the security code.",
   methodChanged: "The payment method changed. Confirm the answer for this choice.",
 };
+
+const paymentNotice = " Authorize payment yourself. Do not pay twice. Keep bank details and codes out of chat.";
+
+function paymentError(instruction: string) {
+  return { ...reply(instruction + paymentNotice), isError: true };
+}
 
 export class Payment {
   private challenge?: { id: string; method: PaymentMethod; bytes: Buffer };
@@ -29,9 +35,9 @@ export class Payment {
     return this.challenge?.method;
   }
 
-  private async inChrome(instruction: string, failed = true) {
+  private async handoff(instruction: string) {
     await this.session.showBrowser();
-    return { ...reply(instruction + " Authorize payment yourself. Do not pay twice. Keep bank details and codes out of chat."), isError: failed };
+    return { ...reply(instruction + paymentNotice), isError: false };
   }
 
   private async askCaptcha(choice: PaymentMethod, bytes: Buffer, retry?: keyof typeof captchaNotices) {
@@ -51,13 +57,13 @@ export class Payment {
     if (this.started) throw new Error("This handoff was already attempted. Check Chrome and the payment status before any further action.");
     // Reserve this handoff before the first await so two tool calls cannot both proceed.
     this.started = true;
-    if (choice === manual) return this.inChrome("Choose the method in the current Chrome window.", false);
-    if (!preview.isCurrent()) return this.inChrome("The page changed. Check the current window.");
+    if (choice === manual) return this.handoff("Choose the method in the current Chrome window.");
+    if (!preview.isCurrent()) return paymentError("The page changed. Check the existing Chrome window.");
 
     try {
       if (this.challenge || await preview.captcha.isPresent()) {
         stage("application security code");
-        if (!await preview.captcha.hasImageAndInput()) return this.inChrome("Complete the application security code in Chrome.");
+        if (!await preview.captcha.hasImageAndInput()) return paymentError("Complete the application security code in Chrome.");
         const bytes = await preview.captcha.screenshot();
         const pending = this.challenge;
         if (!pending) return this.askCaptcha(choice, bytes);
@@ -81,27 +87,23 @@ export class Payment {
       }
       stage("opening the payment gateway");
       const payment = new PaymentPage(this.session);
-      if (!await payment.openGateway()) return this.inChrome("Check the payment screen and fee in Chrome.");
+      if (!await payment.openGateway()) return paymentError("Check the payment screen and fee in Chrome.");
       stage("opening the selected payment method");
       const gateway = new SbiGatewayPage(this.session);
-      if (!await gateway.ready(choice)) return this.inChrome("Check the payment gateway in Chrome.");
+      if (!await gateway.ready(choice)) return paymentError("Check the payment gateway in Chrome.");
       if (choice === "UPI QR") {
         stage("checking the payment QR");
         const qr = await gateway.openUpi();
-        if (!qr) return this.inChrome("UPI opened. Check the QR and fee directly on the gateway.");
+        if (!qr) return paymentError("UPI opened. Check the QR and fee directly on the gateway in Chrome.");
         return chatImage(this.session.page, qr.bytes, "SBI UPI QR for this RTI",
           "RTI application fee ₹10. Gateway UPI ID " + qr.payee +
           ". Verify the recipient and ₹10 in your UPI app before approving there. Never share your PIN. If already debited, do not scan again.");
       }
       await gateway.openBankOrCard(choice);
-      return this.inChrome(choice + " opened in Chrome.", false);
+      return this.handoff(choice + " opened in Chrome.");
     } catch (error) {
-      if (error instanceof ActionError) {
-        await this.session.showBrowser();
-        throw error;
-      }
       if (!isTimeout(error)) throw error;
-      return this.inChrome("The next payment screen could not be verified. Check the current page without restarting the payment.");
+      return paymentError("The next payment screen could not be verified. Check the existing Chrome window without restarting the payment.");
     }
   }
 }

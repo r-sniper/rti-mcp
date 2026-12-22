@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { release } from "node:os";
 import type { Dialog, Locator, Page } from "playwright-core";
 import { debug, debugEnabled, errorDetails } from "../log.js";
 import type { PortalContext } from "./activity.js";
@@ -30,6 +31,10 @@ export function named(locator: Locator, field: string, component?: string) {
 export function targetOf(locator: Locator): Target {
   if (!debugEnabled) return {};
   return { ...targets.get(locator), selector: locator.toString() };
+}
+
+export function logChromeSession(version: string, background: boolean) {
+  debug("browser.session", { platform: process.platform, release: release(), chromeVersion: version, background });
 }
 
 export function browserAction<T>(target: Target, operation: string, run: () => Promise<T>, options?: WaitOptions): Promise<T> {
