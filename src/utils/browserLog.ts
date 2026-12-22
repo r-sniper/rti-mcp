@@ -73,7 +73,7 @@ const factories = new Set(["locator", "filter", "and", "or", "first", "last", "n
 const operations = new Set([
   "goto", "waitForURL", "waitForLoadState", "waitForEvent", "bringToFront", "screenshot", "pdf",
   "fill", "blur", "check", "uncheck", "focus", "click", "selectOption", "waitFor", "press",
-  "isVisible", "isChecked", "isEnabled", "inputValue", "count", "innerText", "allInnerTexts",
+  "isVisible", "isChecked", "isEnabled", "isEditable", "inputValue", "count", "innerText", "allInnerTexts",
   "evaluate", "evaluateAll", "elementHandles", "getAttribute", "textContent", "setInputFiles",
 ]);
 
@@ -108,6 +108,7 @@ export function pageContext(context: PortalContext, pageName: string): PortalCon
 
   const page = observe(context.page);
   const activity = {
+    get submissions() { return context.activity.submissions; },
     ready(expected?: Locator, state: "visible" | "attached" = "visible") {
       return browserAction(expected ? targetOf(expected) : scope, "ready", () => context.activity.ready(expected, state),
         expected ? { state } : undefined);

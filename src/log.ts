@@ -60,7 +60,7 @@ export function stage(name: string) {
 
 export function logCalls(server: McpServer) {
   info("server.started", { debug: debugEnabled });
-  const tools = new Set(["search_authority", "draft_rti", "open_portal", "submit_captcha", "file_rti", "select_payment", "save_record"]);
+  const tools = new Set(["search_authority", "login", "draft_rti", "make_payment", "save_record"]);
   let sequence = 0;
   server.server.use("tools/call", (request, context, next) => {
     const name = request.params?.name;
@@ -73,7 +73,7 @@ export function logCalls(server: McpServer) {
       try {
         const result = await next(request, context) as CallToolResult;
         failed = !!result.isError;
-        if (failed && tool !== "draft_rti") {
+        if (failed) {
           const first = result.content[0];
           if (first?.type === "text" && /^(?:page|locator|browserType|browserContext|frame)\.|^The operation was aborted due to timeout/.test(first.text)) {
             const timeout = /timeout/i.test(first.text);

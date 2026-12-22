@@ -15,5 +15,6 @@ export async function saveRecord(session: Session) {
   await mkdir(folder, { recursive: true });
   await receipt.save(join(folder, name));
   if (action === "request" && numbers.length) await receipt.download(saveDownload);
-  return [result, ...status, caution, "Saved PNG and PDF in " + folder].filter(Boolean).join("\n");
+  const message = [result, ...status, caution, "Saved PNG and PDF in " + folder].filter(Boolean).join("\n");
+  return { message, complete: action !== "request" || numbers.length > 0 };
 }

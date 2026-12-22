@@ -6,6 +6,13 @@ import { debug, debugEnabled, info } from "../log.js";
 
 type Issue = { field: string; message: string };
 
+// Keep field identity through performAction. Timeouts and ambiguous outcomes stay ActionErrors.
+export class FormValidationError extends ActionError {
+  constructor(readonly issues: Issue[]) {
+    super("Form validation failed. " + issues.map(issue => issue.field + " — " + issue.message).join(" "));
+  }
+}
+
 const invalidControls = 'input:invalid, select:invalid, textarea:invalid, [aria-invalid="true"], .is-invalid';
 
 export function invalidFields(page: Page) {
@@ -53,15 +60,16 @@ async function readIssues(elements: Locator, deferred?: Locator): Promise<Issue[
         node.closest("td, .form-group, .field")?.querySelector("input,select,textarea");
       const control = field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement
         ? field : null;
+      if (control && ignored.includes(control)) continue;
       const label = captionText(control?.labels?.[0]);
       const caption = row?.cells[0];
       const heading = caption && !caption.contains(node) ? captionText(caption) : null;
       const text = node === field ? "" : node.textContent?.trim() ?? "";
-      const prompt = text.match(/^please (select|choose|enter|provide|fill in) (?:a |an |the )?([a-z -]{1,40})[.!]?$/i);
-      const constraint = text.match(/^([a-z -]{1,40}) (is required|is invalid|cannot be blank)[.!]?$/i);
+      const prompt = text.match(/^please (select|choose|enter|provide|fill in) (?:a |an |the )?([a-z -]{1,40}[1-3]?)[.!]?$/i);
+      const constraint = text.match(/^([a-z -]{1,40}[1-3]?) (is required|is invalid|cannot be blank)[.!]?$/i);
       const raw = (field?.getAttribute("aria-label") || label || heading || prompt?.[2] || constraint?.[1] || field?.getAttribute("name") || "")
-        .replace(/[_*:\s]+/g, " ").trim();
-      const name = /^[a-z][a-z ()/-]{0,47}$/i.test(raw) ? raw[0].toUpperCase() + raw.slice(1) : "Form";
+        .replace(/[_*:\s]+/g, " ").replace(/\?$/, "").trim();
+      const name = /^[a-z][a-z ()/-]{0,47}[1-3]?$/i.test(raw) ? raw[0].toUpperCase() + raw.slice(1) : "Form";
       const missing = control?.validity.valueMissing || control?.matches('[aria-required="true"]') && !control.value;
       if (control === node && !missing && control.validity.valid && !control.matches('[aria-invalid="true"], .is-invalid')) continue;
       const verb = prompt?.[1] || (missing ? field instanceof HTMLSelectElement ? "select" : "enter" : null);
@@ -75,7 +83,7 @@ async function readIssues(elements: Locator, deferred?: Locator): Promise<Issue[
   }, ignored);
 }
 
-// A form can be ready for review while a security code or a supporting file is still due.
+// Notices can survive until the next click. Check the current controls here and read notices in performAction.
 export function checkFilledForm(form: Locator, deferred: Locator) {
   const fields = named(form.locator(`:is(${invalidControls}, [aria-required="true"]):not(input[type=file]):visible`), "requiredFields", "ValidationMessages");
   return checkValidation(fields, deferred);
@@ -85,5 +93,5 @@ export async function checkValidation(fields: Locator, deferred?: Locator) {
   const issues = await readIssues(fields, deferred);
   if (!issues.length) return;
   info("form.validation_failed", { errors: issues });
-  throw new ActionError("Form validation failed. " + issues.map(issue => issue.field + " — " + issue.message).join(" "));
+  throw new FormValidationError(issues);
 }

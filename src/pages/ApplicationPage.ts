@@ -4,6 +4,7 @@ import { AuthoritySelector } from "../components/AuthoritySelector.js";
 import { Captcha } from "../components/Captcha.js";
 import { PortalForm } from "../components/PortalForm.js";
 import { checkFilledForm } from "../components/ValidationMessages.js";
+import type { Draft } from "../inputs.js";
 import { performAction } from "../utils/action.js";
 import { onPortal, type PortalContext } from "../utils/activity.js";
 import { named, pageContext } from "../utils/browserLog.js";
@@ -41,9 +42,13 @@ export class ApplicationPage {
     this.payment = named(buttonOrLink(page, /^(?:Make Payment|Pay(?: Now)?|Proceed to Payment|Payment Gateway)$/i), "payment");
   }
 
+  async isOpen() {
+    return onPortal(this.context.page) && await this.form.root.isVisible();
+  }
+
   async waitForForm(signal?: AbortSignal) {
     // Manual verification in Chrome may have succeeded after the private link stopped.
-    if (await this.form.root.isVisible()) return true;
+    if (await this.isOpen()) return true;
     signal?.throwIfAborted();
     try {
       await this.form.root.waitFor({ timeout: 35_000, signal });
@@ -62,6 +67,12 @@ export class ApplicationPage {
   async enterRequest(text: string) {
     await this.form.fill(this.request, text);
     if (await this.request.inputValue() !== text) throw new Error("The portal changed the draft. Review the text before continuing.");
+  }
+
+  checkpoint(draft: Draft, email: string) {
+    const current = this.form.checkpoint();
+    return async () => await current() && await this.request.inputValue() === draft.text
+      && await this.authority.matches(draft.authority) && await this.applicant.matchesEmail(email);
   }
 
   validate() {

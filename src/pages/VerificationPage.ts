@@ -1,7 +1,7 @@
 import { Captcha } from "../components/Captcha.js";
 import { EmailForm } from "../components/EmailForm.js";
 import { OtpForm } from "../components/OtpForm.js";
-import { debugValidation } from "../components/ValidationMessages.js";
+import { debugValidation, FormValidationError } from "../components/ValidationMessages.js";
 import { onPortal, origin, type PortalContext } from "../utils/activity.js";
 import { named, pageContext } from "../utils/browserLog.js";
 import { ApplicationPage } from "./ApplicationPage.js";
@@ -54,9 +54,14 @@ export class VerificationPage {
   async verifyOtp(code: string, answer?: string) {
     const { page } = this.context;
     const application = ApplicationPage.requestField(page);
-    const outcome = await this.otp.verify(code, answer, application);
+    const outcome = await this.otp.verify(code, answer, application).catch(error => {
+      if (error instanceof FormValidationError
+        && error.issues.every(({ field }) => /^(?:otp|one[- ]time (?:code|password)|captcha|security code)$/i.test(field))) return "needsInput";
+      throw error;
+    });
     if (onPortal(page) && await application.isVisible()) return "verified";
     if (!onPortal(page) || !await this.otp.code.isVisible()) return "unexpected";
+    if (outcome === "needsInput") return "needsInput";
     if (answer && outcome === "captcha" && await this.otp.captcha.hasImageAndInput()) return "rejected";
     return "incomplete";
   }

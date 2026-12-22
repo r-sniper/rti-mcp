@@ -1,9 +1,17 @@
-import type { Applicant } from "../inputs.js";
+import type { Locator } from "playwright-core";
+import type { ApplicantChanges } from "../inputs.js";
 import type { PortalForm } from "./PortalForm.js";
 import { named } from "../utils/browserLog.js";
 
 export class AddressForm {
-  constructor(private readonly form: PortalForm) {}
+  readonly pinCode: Locator;
+  readonly state: Locator;
+
+  constructor(private readonly form: PortalForm) {
+    this.pinCode = named(form.field(/Pin\s*code/i), "pinCode", "AddressForm");
+    // The State heading also contains a hidden "Country name" caption.
+    this.state = named(form.root.locator("select#stateId"), "state", "AddressForm");
+  }
 
   private line(number: number) {
     const suffix = number === 1 ? "1?" : String(number);
@@ -15,13 +23,22 @@ export class AddressForm {
     return named(this.form.field(label).or(byName), `addressLine${number}`, "AddressForm");
   }
 
-  async fill({ address, pinCode, state }: Pick<Applicant, "address" | "pinCode" | "state">) {
-    for (const [index, line] of address.entries()) {
-      await this.form.fill(this.line(index + 1), line);
+  async fill({ address, pinCode, state }: ApplicantChanges, previousLines = 0) {
+    if (address) {
+      // A shorter replacement must not leave part of the old address in the form.
+      for (let i = 0; i < Math.max(address.length, previousLines); i++) {
+        await this.form.fill(this.line(i + 1), address[i] ?? "");
+      }
     }
-    if (pinCode) await this.form.fill(named(this.form.field(/Pin\s*code/i), "pinCode", "AddressForm"), pinCode);
-    // The State heading also contains a hidden "Country name" caption.
-    const stateDropdown = named(this.form.root.locator("select#stateId"), "state", "AddressForm");
-    await this.form.select(stateDropdown, state);
+    if (pinCode !== undefined) await this.form.fill(this.pinCode, pinCode ?? "");
+    // A free-text state may not match a portal option. Let the form report it with the other missing fields.
+    if (state && await this.form.option(this.state, state).count()) await this.form.select(this.state, state);
+  }
+
+  async retained(lines: string[], previousLines: number) {
+    for (let i = 0; i < Math.max(lines.length, previousLines); i++) {
+      if (await this.line(i + 1).inputValue() !== (lines[i] ?? "")) return false;
+    }
+    return true;
   }
 }

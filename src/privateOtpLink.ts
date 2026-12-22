@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Request } from "playwright-core";
 import { debug, info } from "./log.js";
 import type { Session } from "./session.js";
 import { ActionError } from "./utils/errors.js";
@@ -35,7 +34,7 @@ function prompt(image?: Buffer, notice?: string) {
 }
 
 // The OTP goes from the user's browser to Playwright, outside the MCP conversation.
-export async function privateOtpLink({ page, verification }: Session) {
+export async function privateOtpLink({ page, verification, activity }: Session) {
   let path = "/" + randomUUID();
   let verificationUrl = page.url();
   const { otp } = verification;
@@ -44,15 +43,16 @@ export async function privateOtpLink({ page, verification }: Session) {
   let notice: string | undefined;
   let update = new AbortController();
   let expired = false;
-  function retry(res: ServerResponse, bytes: Buffer, reason: "changed" | "rejected") {
+  function retry(res: ServerResponse, bytes: Buffer | undefined, reason: "changed" | "rejected" | "incomplete") {
     if (expired) return res.end(fail("link_expired", "The private link expired. Finish verification in the existing RTI Online window."));
     challenge = bytes;
     verificationUrl = page.url();
     // Retire the old POST address. Refreshing the private tab cannot submit the old answers again.
     path = "/" + randomUUID();
-    notice = reason === "changed" ? "The security code changed before submission." : "RTI Online rejected the security code.";
-    notice += " Re-enter your email OTP and answer the image below. No new OTP was requested.";
-    info("captcha.retry", { step: "otp", reason });
+    notice = reason === "incomplete" ? "Verification is incomplete."
+      : reason === "changed" ? "The security code changed before submission." : "RTI Online rejected the security code.";
+    notice += " Re-enter your email OTP" + (challenge ? " and answer the current image" : "") + ". No new OTP was requested.";
+    info(reason === "incomplete" ? "verification.incomplete" : "captcha.retry", { step: "otp", reason });
     update.abort({ retry: true, message: notice });
     res.writeHead(303, { Location: path }).end();
   }
@@ -102,10 +102,7 @@ export async function privateOtpLink({ page, verification }: Session) {
     if (submitting) return res.writeHead(409).end();
     info("verification.link.submitted");
     submitting = true;
-    let submitted = false;
-    const track = (request: Request) => {
-      if (request.method() === "POST" && new URL(request.url()).origin === new URL(verificationUrl).origin) submitted = true;
-    };
+    const { submissions } = activity;
     try {
       let body = "";
       for await (const data of req) {
@@ -116,18 +113,18 @@ export async function privateOtpLink({ page, verification }: Session) {
       if (expired || !server.listening) return res.end(fail("link_closed", "The verification link has closed. Nothing was sent."));
       const code = fields.get("code")?.trim();
       const answer = fields.get("captcha")?.trim();
-      if (!code || (challenge && !answer)) {
-        return res.end(fail("missing_input", "A required verification field was empty. Nothing was sent to RTI Online."));
-      }
       if (!await verification.isCurrentOtp(verificationUrl)) {
         return res.end(fail("challenge_changed", "The RTI verification page or security code changed. Nothing was sent."));
       }
+      if (!code || (challenge && !answer)) return retry(res, await otp.challenge(), "incomplete");
       if (challenge) {
         const current = await otp.captcha.screenshot();
         if (!challenge.equals(current)) return retry(res, current, "changed");
       }
-      page.on("request", track);
       const outcome = await verification.verifyOtp(code, challenge ? answer : undefined);
+      if (outcome === "needsInput" && activity.submissions === submissions && await verification.isCurrentOtp(verificationUrl)) {
+        return retry(res, await otp.challenge(), "incomplete");
+      }
       if (outcome === "verified") {
         close();
         info("verification.succeeded");
@@ -139,16 +136,15 @@ export async function privateOtpLink({ page, verification }: Session) {
       if (challenge && outcome === "rejected") {
         return retry(res, await otp.captcha.refresh(challenge), "rejected");
       }
-      if (!submitted) return res.end(fail("submission_blocked", "The OTP form did not send a verification request. Check the required fields in RTI Online."));
+      if (activity.submissions === submissions) return res.end(fail("submission_blocked", "The OTP form did not send a verification request. Check the required fields in RTI Online."));
       res.end(fail("verification_incomplete", "RTI Online did not open the application after verification. Check the OTP and security code in the existing window."));
     } catch (error) {
       if (error instanceof ActionError) return res.end(fail("verification_incomplete", error.message));
       // Playwright action errors can contain the typed value.
-      debug("verification.browser_error", { submitted });
+      debug("verification.browser_error", { submitted: activity.submissions !== submissions });
       res.end(fail("browser_error", "The browser could not confirm verification. Check the existing RTI Online window before retrying."));
     } finally {
       submitting = false;
-      page.off("request", track);
     }
   });
   return {

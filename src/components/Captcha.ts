@@ -53,6 +53,13 @@ export class Captcha {
     await this.input.fill(answer);
   }
 
+  async clearAnswer() {
+    if (await this.input.isVisible()) {
+      await this.enter("");
+      await this.activity.ready();
+    }
+  }
+
   async isPresent() {
     return await this.input.isVisible() || await this.image.isVisible();
   }

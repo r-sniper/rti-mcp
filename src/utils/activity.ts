@@ -15,6 +15,7 @@ export function onGateway(page: Page) {
 }
 
 export interface Activity {
+  readonly submissions: number;
   ready(expected?: Locator, state?: "visible" | "attached"): Promise<void>;
 }
 
@@ -31,6 +32,7 @@ const loading = [
 
 /** Observe before navigation so even requests that finish during a click are accounted for. */
 export class PortalActivity implements Activity {
+  submissions = 0;
   private readonly pending = new Set<Request>();
   private readonly events = new EventEmitter();
   private readonly busy: Locator;
@@ -50,6 +52,8 @@ export class PortalActivity implements Activity {
     page.on("request", (request) => {
       const source = new URL(request.url()).origin;
       if (source !== origin && !sbiOrigins.has(source)) return;
+      // A portal navigation or write can have submitted the form, even when the URL is unchanged.
+      if (request.isNavigationRequest() || !["GET", "HEAD", "OPTIONS"].includes(request.method())) this.submissions++;
       if (!["eventsource", "websocket"].includes(request.resourceType())) this.pending.add(request);
       trace(request, "request.started");
     });
