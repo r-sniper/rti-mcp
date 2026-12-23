@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { loadDirectory, search, type Authority } from "../directory.js";
 import { applicantDetails, draftLimit, measureDraft, type DraftInput, type PortalInput } from "../inputs.js";
 import { stage } from "../log.js";
-import { reply } from "../replies.js";
+import { reply, validation } from "../replies.js";
 import type { Session } from "../session.js";
 import { Filing } from "./fileApplication.js";
 import { openPortal, undertaking } from "./openPortal.js";
@@ -26,14 +26,16 @@ export class RtiWorkflow {
   }
 
   async searchAuthority(query: string) {
+    stage("searching the authority directory");
     this.directory ??= await loadDirectory();
     return reply(JSON.stringify(search(this.directory, query)));
   }
 
   async login(input: PortalInput) {
+    stage("checking the login session");
     const { action, email } = input;
     if (action !== this.session?.action || email !== this.session.email) {
-      if (input.answer) throw new Error("This login CAPTCHA is no longer active.");
+      if (input.answer) throw new Error("This login CAPTCHA is no longer active. The answer was not sent.");
       if (action === "request" && (this.confirmation?.email !== email || this.confirmation.id !== input.acceptedUndertakingId)) {
         this.confirmation = { id: randomUUID(), email };
         return reply("Show these points verbatim with the intended request. Wait for explicit confirmation before calling login with the same email and internal acceptedUndertakingId "
@@ -47,7 +49,10 @@ export class RtiWorkflow {
     const verification = this.verification;
     if (verification) {
       const pending = await verification.login(input);
-      if (verification !== this.verification) throw new Error("The login changed while waiting for verification.");
+      if (verification !== this.verification) {
+        stage("checking the login session");
+        throw new Error("The login changed while waiting for verification.");
+      }
       if (pending) return pending;
       this.verification = undefined;
     }
@@ -55,33 +60,42 @@ export class RtiWorkflow {
   }
 
   async draft({ mode, authorityId, text, approvedDraftId, answer, ...fields }: DraftInput) {
+    stage(mode === "edit" ? "checking the requested edit" : "checking the draft details");
     if (mode === "edit") {
-      if (!this.filing) throw new Error("No application to edit. Start with draft_rti in new mode.");
+      if (!this.filing) throw new Error("No active application. No fields were changed. Start with draft_rti in new mode.");
       if (approvedDraftId) return this.filing.submit(approvedDraftId, answer);
     } else if (this.filing) return this.filing.resume();
 
     const authority = authorityId ? this.directory?.find(item => item.id === authorityId) : undefined;
-    if (authorityId && !authority) throw new Error("Choose an ID from search_authority first.");
+    if (authorityId && !authority) throw new Error("No fields were changed. Choose an ID from search_authority first.");
     if (text) {
       const measured = measureDraft(text);
-      if (measured.remaining < 0) return reply(`Request exceeds ${draftLimit} characters by ${-measured.remaining}. Shorten it without changing scope and retry draft_rti.`);
+      if (measured.remaining < 0) {
+        const message = `Request exceeds ${draftLimit} characters by ${-measured.remaining}.`;
+        return validation(reply(message + " No fields were changed. Shorten it without changing scope and retry draft_rti."),
+          [{ field: "Request text", message }]);
+      }
       text = measured.text;
     }
 
     if (this.filing) return this.filing.edit(fields, authority, text);
     if (!authority || !text) throw new Error("Include the authority ID and request text for a new application.");
     if (!this.session && !Object.keys(fields).length) return reply(authority.name + "\n\n" + text);
+    stage("checking the login session");
     if (this.session?.action !== "request" || this.verification) throw new Error("Finish email verification with login before filling the application.");
+    stage("checking the applicant details");
     const applicant = applicantDetails.safeParse(fields);
     if (!applicant.success) {
-      const missing = applicant.error.issues.map(issue => issue.path[0]).join(", ");
-      return reply("Collect only the missing details (" + missing + "), then call draft_rti in new mode with the complete application.");
+      const missing = applicant.error.issues.map(issue => String(issue.path[0]));
+      return validation(reply("Collect only the missing details (" + missing.join(", ") + "), then call draft_rti in new mode with the complete application."),
+        missing.map(field => ({ field, message: "This field is required." })));
     }
     this.filing = new Filing(this.session, { authority, text, applicant: applicant.data });
     return this.filing.fill();
   }
 
   async pendingPayment(draftId: string) {
+    stage("confirming the payment screen");
     const payment = this.filing?.payment;
     if (payment?.draftId !== draftId) throw new Error("No verified payment screen for this request. Do not ask for a payment method.");
     await payment.checkScreen();

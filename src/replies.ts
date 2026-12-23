@@ -1,8 +1,14 @@
-import { inputRequired, type ElicitRequest } from "@modelcontextprotocol/server";
+import { inputRequired, type CallToolResult, type ElicitRequest } from "@modelcontextprotocol/server";
+import type { FormValidationError } from "./components/ValidationMessages.js";
 import { method } from "./inputs.js";
 
 export function reply(text: string) {
   return { content: [{ type: "text" as const, text }] };
+}
+
+// Keep corrections actionable, including replies that carry a new CAPTCHA.
+export function validation(result: CallToolResult, errors: FormValidationError["issues"]) {
+  return { ...result, structuredContent: { status: "validation_failed", errors } };
 }
 
 const question = "How would you like to pay the ₹10 RTI application fee? You authorize payment separately.";

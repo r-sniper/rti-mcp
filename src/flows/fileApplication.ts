@@ -5,9 +5,9 @@ import { chatImage } from "../chat-image.js";
 import { FormValidationError, type FormChecks } from "../components/ValidationMessages.js";
 import type { Authority } from "../directory.js";
 import type { ApplicantChanges, Draft } from "../inputs.js";
-import { info, stage } from "../log.js";
+import { info, stage, step } from "../log.js";
 import { PreviewPage } from "../pages/PreviewPage.js";
-import { reply } from "../replies.js";
+import { reply, validation } from "../replies.js";
 import type { Session } from "../session.js";
 import { Payment } from "./Payment.js";
 
@@ -21,35 +21,40 @@ export class Filing {
   constructor(private readonly session: Session, private readonly draft: Draft) {}
 
   resume() {
-    if (this.current) return reply("Use draft_rti in edit mode with only the fields to change.");
-    if (this.review) return reply("Continue with the latest preview in draft_rti. The application form is no longer editable.");
-    return reply("Continue in the existing window. If the outcome is unclear, check history or reconcile. Do not resubmit.");
+    return reply(this.nextStep());
+  }
+
+  private nextStep() {
+    if (this.current) return "Use draft_rti in edit mode with only the fields to change.";
+    if (this.review) return "Continue with the latest preview in draft_rti. The application form is no longer editable.";
+    return "Continue in the existing window. If the outcome is unclear, check history or reconcile. Do not resubmit.";
   }
 
   async fill() {
     const { application, email } = this.session;
     stage("filling the application");
-    await application.ready();
+    await step("waiting for the verified application form", () => application.ready());
     const checks = await application.form.fill(this.draft, email);
     return this.validate(checks, "");
   }
 
   async edit(fields: ApplicantChanges, authority?: Authority, text?: string) {
+    stage("checking the application before editing");
     const { application } = this.session;
     const current = this.current;
-    if (!current) return this.resume();
+    if (!current) throw new Error("There is no verified form available to edit. No fields were changed. " + this.nextStep());
     this.current = undefined;
     this.review = undefined;
-    if (!await current()) throw new Error(checkStatus);
+    if (!await current()) throw new Error("No fields were changed. " + checkStatus);
 
-    stage("editing the application");
     try {
-      await application.form.captcha.clearAnswer();
+      await step("clearing the application security code before editing", () => application.form.captcha.clearAnswer());
     } catch (error) {
       if (!(error instanceof FormValidationError)) throw error;
       this.current = current;
-      return reply(error.message + " Then retry the edit. No changes were applied.");
+      return validation(reply("No application details were changed. " + error.message + " Then retry the edit."), error.issues);
     }
+    stage("editing the application");
     const checks = await application.form.fill({ applicant: fields, authority, text });
     if (authority) this.draft.authority = authority;
     Object.assign(this.draft.applicant, fields);
@@ -69,74 +74,89 @@ export class Filing {
     } catch (error) {
       return this.blocked(error, editable);
     }
-    await mkdir(folder, { recursive: true });
-    await application.savePreview(join(folder, "application.png"));
+    await step("saving the application preview", async () => {
+      await mkdir(folder, { recursive: true });
+      await application.savePreview(join(folder, "application.png"));
+    });
     return this.showReview(summary, reviewed);
   }
 
   private async blocked(error: unknown, current?: () => Promise<boolean>) {
     if (!(error instanceof FormValidationError)) throw error;
-    if (!current || !await current()) throw new Error(checkStatus);
+    if (!current || !await step("checking whether the application is still editable", current)) {
+      throw new Error(error.message + " " + checkStatus);
+    }
     this.current = current;
-    return {
-      structuredContent: { status: "validation_failed", errors: error.issues },
-      ...reply(error.message + " Ask only for the affected details. Use draft_rti in edit mode with just those fields, including the same values if the user asks to retry. The verified form is still open."),
-    };
+    return validation(reply("Email verification succeeded. " + error.message + " Payment has not started. The verified form is still open. "
+      + "Ask only for the affected details. Use draft_rti in edit mode with just those fields, including the same values if the user asks to retry."), error.issues);
   }
 
   private async showReview(notice: string, current?: () => Promise<boolean>) {
     const preview = new PreviewPage(this.session);
     const { authority, text, applicant } = this.draft;
     const id = randomUUID();
-    const image = applicant.belowPovertyLine ? undefined : await preview.challenge();
+    const image = applicant.belowPovertyLine ? undefined : await step("capturing the application CAPTCHA", () => preview.challenge());
     this.current = current;
     this.review = { id, preview, hasCaptcha: !!image };
     const details = notice + authority.name + "\n\n" + text + "\n\n"
       + "Use the user's approval only for this exact authority and text. Call draft_rti in edit mode with internal approvedDraftId " + id;
     if (image) {
-      return chatImage(this.session.page, image, "RTI application CAPTCHA", details
-        + " and the user's answer. Tell them answering submits the request for payment. Ask only for the current answer if already approved.");
+      return step("preparing the application CAPTCHA for chat", () => chatImage(this.session.page, image, "RTI application CAPTCHA", details
+        + " and the user's answer. Tell them answering submits the request for payment. Ask only for the current answer if already approved."));
     }
     return reply(details + (applicant.belowPovertyLine ? " to continue with BPL evidence in Chrome." : " to submit the request for payment."));
   }
 
   async submit(id: string, answer?: string) {
+    stage("checking the approved draft and security code");
     const review = this.review;
-    if (review?.id !== id || review.hasCaptcha !== !!answer) throw new Error("Use the latest draft ID and only the answer for its CAPTCHA, if shown.");
+    if (!review || review.id !== id || review.hasCaptcha !== !!answer) {
+      const next = review
+        ? "The submission does not match the current preview. Use the latest draft ID and only the answer for its CAPTCHA, if shown."
+        : "There is no active preview to submit. " + this.nextStep();
+      throw new Error("This attempt stopped before changing any fields or submitting the application. " + next);
+    }
     // Only one call can use a review, even if another arrives during a browser action.
     let current = this.current;
     this.review = undefined;
     this.current = undefined;
     const { application, folder, email } = this.session;
     let { preview } = review;
-    if (!preview.isCurrent() || (current && !await current())) throw new Error(checkStatus);
+    stage("checking the application before submission");
+    if (!preview.isCurrent() || (current && !await current())) throw new Error("No fields were changed by this attempt. " + checkStatus);
     try {
-      if (current) await application.form.verify(this.draft, email);
-      await writeFile(join(folder, "approved.txt"), this.draft.authority.name + "\n\n" + this.draft.text);
+      const verify = () => step("validating the application before submission", () => application.form.verify(this.draft, email));
+      if (current) await verify();
+      await step("saving the approved draft", () =>
+        writeFile(join(folder, "approved.txt"), this.draft.authority.name + "\n\n" + this.draft.text));
       if (this.draft.applicant.belowPovertyLine) {
+        stage("opening Chrome for the BPL certificate");
         await this.session.showBrowser();
         return reply("Upload the BPL certificate, complete the security code and submit in Chrome. Use save_record when the result appears.");
       }
       if (current && !review.hasCaptcha && await application.needsPreview()) {
-        stage("opening the RTI preview");
-        await application.preview();
+        await step("opening the RTI preview", () => application.preview());
         // The portal can replace the form with a separate read-only preview.
         if (!await current()) current = undefined;
         preview = new PreviewPage(this.session);
       }
+      stage("checking the payment controls on the application");
       if (await preview.hasMakePayment()) {
-        stage("submitting the application for payment");
+        stage("checking the application security code");
         const hasCaptcha = await preview.hasCaptcha();
         if (hasCaptcha && !review.hasCaptcha) return this.showReview("", current);
         if (review.hasCaptcha && !hasCaptcha) throw new Error(checkStatus);
         if (answer) {
-          await preview.captcha.fill(answer);
-          if (current) await application.form.verify(this.draft, email);
+          await step("entering the application security code", () => preview.captcha.fill(answer));
+          if (current) await verify();
         }
+        stage("submitting the application for payment");
         const result = await preview.submitForPayment(this.draft.text);
         if (result === "rejected") {
           info("captcha.retry", { step: "application", reason: result });
-          return this.showReview("RTI Online rejected the security code. ", application.form.checkpoint(this.draft, email).reviewed);
+          const message = "RTI Online rejected the security code.";
+          const retry = await this.showReview(message + " ", application.form.checkpoint(this.draft, email).reviewed);
+          return validation(retry, [{ field: "CAPTCHA", message }]);
         }
       }
     } catch (error) {

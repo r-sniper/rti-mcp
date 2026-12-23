@@ -58,6 +58,18 @@ export function stage(name: string) {
   debug("stage.started", { stage: name });
 }
 
+// A completed operation must not label the next failure. On rejection, keep the
+// failing step until the flow or the MCP SDK turns the exception into a reply.
+export async function step<T>(name: string, run: () => Promise<T>) {
+  const call = calls.getStore();
+  if (!call) return run();
+  const parent = call.stage;
+  stage(name);
+  const result = await run();
+  call.stage = parent;
+  return result;
+}
+
 export function logCalls(server: McpServer) {
   info("server.started", { debug: debugEnabled });
   const tools = new Set(["search_authority", "login", "draft_rti", "make_payment", "save_record"]);
@@ -65,15 +77,15 @@ export function logCalls(server: McpServer) {
   server.server.use("tools/call", (request, context, next) => {
     const name = request.params?.name;
     const tool = typeof name === "string" && tools.has(name) ? name : "unknown";
-    const call = { ref: `RTI-${process.pid}-${++sequence}`, tool, stage: tool };
+    const call = { ref: `RTI-${process.pid}-${++sequence}`, tool, stage: "checking tool inputs" };
     return calls.run(call, async () => {
       const start = Date.now();
       debug("tool.started");
-      let failed = true;
+      let event = "tool.failed";
       try {
         const result = await next(request, context) as CallToolResult;
-        failed = !!result.isError;
-        if (failed) {
+        const data = result.structuredContent as { status: string } | undefined;
+        if (result.isError) {
           const first = result.content[0];
           if (first?.type === "text" && /^(?:page|locator|browserType|browserContext|frame)\.|^The operation was aborted due to timeout/.test(first.text)) {
             const timeout = /timeout/i.test(first.text);
@@ -83,11 +95,17 @@ export function logCalls(server: McpServer) {
               ? "The expected portal response or control did not appear in time. Check the existing window before retrying."
               : "The browser could not complete this step. Check the existing window before retrying.";
           }
-          result.content.push({ type: "text", text: `Stopped at ${call.stage}. Log reference ${call.ref}.` });
+        } else if (data?.status === "validation_failed") {
+          event = "tool.validation_failed";
+          result.structuredContent = { ...data, stage: call.stage, logReference: call.ref };
+        } else {
+          event = "tool.returned";
+          return result;
         }
+        result.content.push({ type: "text", text: `Stopped while ${call.stage}. Log reference ${call.ref}.` });
         return result;
       } finally {
-        info(failed ? "tool.failed" : "tool.returned", { durationMs: Date.now() - start });
+        info(event, { durationMs: Date.now() - start });
       }
     });
   });
