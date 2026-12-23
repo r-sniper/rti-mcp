@@ -1,5 +1,6 @@
 import type { Locator } from "playwright-core";
 import { Captcha } from "../components/Captcha.js";
+import { TextBox } from "../components/fields/TextBox.js";
 import { performAction } from "../utils/action.js";
 import { onPortal, type PortalContext } from "../utils/activity.js";
 import { named, pageContext } from "../utils/browserLog.js";
@@ -10,7 +11,7 @@ import { PaymentPage } from "./PaymentPage.js";
 
 export class PreviewPage {
   readonly captcha: Captcha;
-  private readonly request: Locator;
+  private readonly request: TextBox;
   private readonly makePayment: Locator;
   private readonly url: string;
   private readonly submissions: number;
@@ -23,7 +24,7 @@ export class PreviewPage {
     this.url = page.url();
     this.submissions = activity.submissions;
     this.captcha = new Captcha(page, activity);
-    this.request = ApplicationPage.requestField(page);
+    this.request = new TextBox(ApplicationPage.requestField(page), activity);
     this.makePayment = named(buttonOrLink(page, /^Make Payment$/i), "makePayment");
   }
 
@@ -39,8 +40,7 @@ export class PreviewPage {
   }
 
   async enterCaptcha(answer: string) {
-    await this.captcha.enter(answer);
-    await this.context.activity.ready();
+    return (await this.captcha.fill(answer)).matches;
   }
 
   hasMakePayment() {
@@ -50,8 +50,8 @@ export class PreviewPage {
   async submitForPayment(approvedText: string, previous?: Buffer) {
     const { activity } = this.context;
     if (!this.isCurrent()) throw new ActionError("The application page changed. Check the existing RTI window.");
-    const requestVisible = await this.request.isVisible();
-    if (requestVisible && await this.request.inputValue() !== approvedText) {
+    const requestVisible = await this.request.locator.isVisible();
+    if (requestVisible && !(await this.request.verify(approvedText)).matches) {
       throw new ActionError("The application text changed. Review the draft before proceeding.");
     }
     const outcome = await performAction(this.makePayment, activity, PaymentPage.isPaymentUrl, {
@@ -61,7 +61,7 @@ export class PreviewPage {
     // An explicit rejection can reload the same application URL.
     if (previous && outcome === "captcha" && this.context.page.url() === this.url
       && await this.makePayment.isVisible() && await this.captcha.hasImageAndInput()
-      && await this.request.isVisible() && await this.request.inputValue() === approvedText) {
+      && await this.request.locator.isVisible() && (await this.request.verify(approvedText)).matches) {
       return this.captcha.refresh(previous);
     }
     if (outcome !== "advanced") throw new ActionError("The application did not advance. Check the existing RTI window.");

@@ -44,7 +44,7 @@ export class RequestVerification {
 
       if (this.challenge) return this.showCaptcha();
       stage("preparing email verification");
-      await verification.email.prepare(email, action === "status" ? input.registration : undefined);
+      await verification.email.fill(email, action === "status" ? input.registration : undefined);
       if (action !== "request") return reply("Complete verification in Chrome, then use save_record when the result appears.");
       if (input.verification === "chat") return this.showCaptcha();
       this.manual = true;

@@ -27,7 +27,7 @@ export type PortalInput = z.infer<typeof loginInput>;
 export const applicantDetails = z.object({
   name: required,
   gender: z.enum(["Male", "Female", "Third Gender"]),
-  address: z.array(required).min(1).max(3).describe("Complete postal address, one to three lines"),
+  address: z.array(required).min(1).max(3).describe("Complete postal address, one to three lines. Include unchanged lines when correcting one line."),
   pinCode: z.string().regex(/^\d{6}$/).nullable().optional().describe("Optional. Use null to clear a previous PIN code."),
   state: required.describe("Applicant's state or union territory in India"),
   belowPovertyLine: z.boolean(),

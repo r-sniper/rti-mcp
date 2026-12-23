@@ -3,10 +3,13 @@ import { performAction } from "../utils/action.js";
 import type { Activity } from "../utils/activity.js";
 import { named } from "../utils/browserLog.js";
 import { Captcha } from "./Captcha.js";
+import { TextBox } from "./fields/TextBox.js";
+import { FormChecks } from "./ValidationMessages.js";
 
 export class OtpForm {
   readonly code: Locator;
   readonly captcha: Captcha;
+  private readonly otp: TextBox;
   private readonly submit: Locator;
 
   constructor(forms: Locator, private readonly activity: Activity) {
@@ -16,6 +19,7 @@ export class OtpForm {
       .or(forms.getByLabel(label)).or(forms.getByPlaceholder(label)).or(row.locator("input"));
     this.code = field.and(forms.locator('input:is([type=password],[type=text],[type=tel],[type=number],:not([type])):visible:enabled:not([readonly])'));
     named(this.code, "code", "OtpForm");
+    this.otp = new TextBox(this.code, activity, { blur: false });
     const form = this.code.locator("xpath=ancestor::form[1]");
     this.captcha = new Captcha(form, activity);
     this.submit = named(form.getByRole("button", { name: /^(Submit|Verify|Validate)( OTP)?$/i }), "submit", "OtpForm");
@@ -30,9 +34,17 @@ export class OtpForm {
     return hasCaptcha ? this.captcha.screenshot() : undefined;
   }
 
-  async verify(code: string, answer: string | undefined, destination: Locator) {
-    await this.code.fill(code);
-    if (answer) await this.captcha.enter(answer);
+  async verify(code: string, answer?: string, checks = new FormChecks()) {
+    checks.add("OTP", await this.otp.verify(code));
+    if (answer) checks.add("CAPTCHA", await this.captcha.verify(answer));
+    checks.assertValid();
+  }
+
+  async submitCode(code: string, answer: string | undefined, destination: Locator) {
+    const checks = new FormChecks();
+    checks.add("OTP", await this.otp.fill(code));
+    if (answer) checks.add("CAPTCHA", await this.captcha.fill(answer));
+    await this.verify(code, answer, checks);
     return performAction(this.submit, this.activity, destination, { captcha: true });
   }
 }

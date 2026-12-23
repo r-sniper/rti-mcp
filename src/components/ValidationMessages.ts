@@ -3,8 +3,32 @@ import { onPortal } from "../utils/activity.js";
 import { named } from "../utils/browserLog.js";
 import { ActionError } from "../utils/errors.js";
 import { debug, debugEnabled, info } from "../log.js";
+import type { FieldResult } from "./fields/Field.js";
 
 type Issue = { field: string; message: string };
+
+// Collect failures from nested forms without keeping entered or retained values.
+export class FormChecks {
+  private readonly issues = new Map<string, Issue>();
+
+  get valid() {
+    return this.issues.size === 0;
+  }
+
+  add(field: string, result: FieldResult<unknown>) {
+    if (result.matches) return;
+    const message = result.retained === "" ? "The field is blank." : "The form did not retain the expected value.";
+    this.report(field, message);
+  }
+
+  report(field: string, message: string) {
+    this.issues.set(field, { field, message });
+  }
+
+  assertValid() {
+    if (!this.valid) throw new FormValidationError([...this.issues.values()]);
+  }
+}
 
 // Keep field identity through performAction. Timeouts and ambiguous outcomes stay ActionErrors.
 export class FormValidationError extends ActionError {
