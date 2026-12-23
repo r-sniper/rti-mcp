@@ -29,11 +29,13 @@ export class Payment {
   }
 
   private async handoff(instruction: string) {
+    stage("showing the payment window in Chrome");
     await this.session.showBrowser();
     return { ...reply(instruction + paymentNotice), isError: false };
   }
 
   async open(choice: PaymentMethod): Promise<CallToolResult> {
+    stage("checking for a previous payment attempt");
     // Reserve the handoff before any browser work, including manual payment.
     if (this.started) throw new Error("Payment was already attempted. Check its status before continuing.");
     this.started = true;
@@ -41,17 +43,19 @@ export class Payment {
     try {
       stage("opening the payment gateway");
       if (!await this.payment.openGateway()) return paymentError("Check the payment screen and fee in Chrome.");
-      stage("opening the selected payment method");
+      stage("checking the selected payment method on the gateway");
       const gateway = new SbiGatewayPage(this.session);
       if (!await gateway.ready(choice)) return paymentError("Check the payment gateway in Chrome.");
       if (choice === "UPI QR") {
         stage("checking the payment QR");
         const qr = await gateway.openUpi();
         if (!qr) return paymentError("UPI opened. Check the QR and fee directly on the gateway in Chrome.");
+        stage("preparing the payment QR for chat");
         return chatImage(this.session.page, qr.bytes, "SBI UPI QR for this RTI",
           "RTI application fee ₹10. Gateway UPI ID " + qr.payee +
           ". Verify the recipient and ₹10 in your UPI app before approving there. Never share your PIN. If already debited, do not scan again.");
       }
+      stage("opening the selected payment method");
       await gateway.openBankOrCard(choice);
       return this.handoff(choice + " opened in Chrome.");
     } catch (error) {

@@ -60,13 +60,13 @@ With chat verification, Chrome starts minimized. You can restore the window at a
 
 Add `--debug` after the path to `dist/index.js` in your MCP client configuration, or set `RTI_MCP_LOG_LEVEL=debug` for the server. Restart the server after changing the configuration or rebuilding the code.
 
-The server writes daily JSON Lines files under `~/.rti-mcp/logs/`. Search for the log reference from the tool response. In PowerShell, replace the example reference with yours.
+The server writes daily JSON Lines files under `~/.rti-mcp/logs/`. Search for the log reference from the tool response. A `tool.validation_failed` event records the step that needs correction, even with debug logging off. In PowerShell, replace the example reference with yours.
 
 ```powershell
 Get-Content "$HOME/.rti-mcp/logs/*.jsonl" |
   ConvertFrom-Json |
-  Where-Object { $_.ref -eq "RTI-12345-6" -and $_.event -eq "browser.action.failed" } |
-  Format-List time, stage, page, component, field, operation, selector, durationMs, error, message, stack
+  Where-Object { $_.ref -eq "RTI-12345-6" -and $_.event -in "tool.validation_failed", "tool.failed", "browser.action.failed" } |
+  Format-List time, event, stage, page, component, field, operation, selector, durationMs, error, message, stack
 ```
 
 The first failure usually identifies the specific Playwright operation. Enclosing actions such as a dropdown selection can report the same exception. Match `parentId` to `actionId` to follow nested operations. A `browser.action.cancelled` event can mean another wait finished first.

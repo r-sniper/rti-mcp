@@ -3,9 +3,9 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { chatImage } from "../chat-image.js";
 import { FormValidationError } from "../components/ValidationMessages.js";
 import type { PortalInput } from "../inputs.js";
-import { info, stage } from "../log.js";
+import { info, stage, step } from "../log.js";
 import { privateOtpLink } from "../privateOtpLink.js";
-import { reply } from "../replies.js";
+import { reply, validation } from "../replies.js";
 import type { Session } from "../session.js";
 
 export class RequestVerification {
@@ -17,6 +17,7 @@ export class RequestVerification {
 
   // An empty result means the verified application is open.
   async login(input: PortalInput): Promise<CallToolResult | undefined> {
+    stage("checking the login form");
     const { verification, action, email } = this.session;
     // The user can finish in Chrome while chat still holds the email CAPTCHA.
     if (this.challengeId && await this.session.application.isOpen()) {
@@ -28,7 +29,7 @@ export class RequestVerification {
     const current = verification.email.checkpoint();
     try {
       if (input.answer) {
-        if (!this.challengeId || this.challengeId !== input.challengeId) throw new Error("Use only the latest login CAPTCHA.");
+        if (!this.challengeId || this.challengeId !== input.challengeId) throw new Error("The answer was not sent. Use only the latest login CAPTCHA.");
         this.challengeId = undefined;
         stage("requesting email OTP");
         const result = await verification.requestOtp(email, input.answer);
@@ -48,23 +49,25 @@ export class RequestVerification {
       this.manual = true;
       return reply("Complete verification in Chrome. Call login with just the same email to wait for the application.");
     } catch (error) {
-      if (!(error instanceof FormValidationError) || !await current()) throw error;
-      return reply(error.message + " Correct the indicated login details in the same window with login. A different request email requires a new undertaking.");
+      if (!(error instanceof FormValidationError) || !await step("checking whether the login form is still open", current)) throw error;
+      return validation(reply(error.message + " Correct the indicated login details in the same window with login. "
+        + "A different request email requires a new undertaking."), error.issues);
     }
   }
 
   private async showCaptcha(retry?: "rejected") {
-    stage("email CAPTCHA");
-    const bytes = await this.session.verification.emailChallenge();
+    const bytes = await step("capturing the login CAPTCHA", () => this.session.verification.emailChallenge());
     this.challengeId = randomUUID();
     if (retry) info("captcha.retry", { step: "email", reason: retry });
-    const notice = retry ? "The portal rejected the security code. " : "";
-    return chatImage(this.session.page, bytes, "RTI Online CAPTCHA",
-      notice + "Ask only for the user's answer. Call login with the same email, answer and internal challengeId " + this.challengeId);
+    const message = "The portal rejected the security code.";
+    const notice = retry ? message + " " : "";
+    const result = await step("preparing the login CAPTCHA for chat", () => chatImage(this.session.page, bytes, "RTI Online CAPTCHA",
+      notice + "Ask only for the user's answer. Call login with the same email, answer and internal challengeId " + this.challengeId));
+    return retry ? validation(result, [{ field: "CAPTCHA", message }]) : result;
   }
 
   private async wait() {
-    stage("email verification");
+    stage("verifying the email");
     const signal = this.link?.signal;
     try {
       if (await this.session.application.waitForForm(signal)) {
@@ -75,7 +78,8 @@ export class RequestVerification {
     } catch (error) {
       if (!signal?.aborted) throw error;
       const retry = this.link?.takeRetry();
-      if (retry) return reply(retry + " Continue in the same private tab. Keep waiting with login. Never request private codes in chat.");
+      if (retry) return validation(reply(retry + " Continue in the same private tab. Keep waiting with login. Never request private codes in chat."),
+        [{ field: "Email verification", message: retry }]);
       throw new Error(signal.reason.message + " Stop polling and check the existing window.");
     }
     await this.session.verification.checkPending(!!this.link);
