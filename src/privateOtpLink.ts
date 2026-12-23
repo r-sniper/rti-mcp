@@ -22,12 +22,12 @@ function prompt(image?: Buffer, notice?: string) {
   const challenge = image ? `
   <label for="captcha">Security code</label>
   <img src="data:image/png;base64,${image.toString("base64")}" alt="RTI Online security challenge">
-  <input id="captcha" name="captcha" autocomplete="off" spellcheck="false" required>` : "";
+  <input id="captcha" name="captcha" autocomplete="off" spellcheck="false" pattern=".*\\S.*" required>` : "";
   return `<h1>Verify your RTI request</h1>
 <p>${notice ?? "This form sends your answers directly to your open RTI Online session. Keep this tab open until you see the result."}</p>
 <form method="post" autocomplete="off">
   <label for="code">RTI Online email OTP</label>
-  <input type="password" id="code" name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="12" required autofocus>
+  <input type="password" id="code" name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="12" pattern=".*\\S.*" required autofocus>
   ${challenge}
   <button>Verify email</button>
 </form><small>Never enter a bank or payment code here.</small></main>`;
@@ -43,17 +43,19 @@ export async function privateOtpLink({ page, verification, activity }: Session) 
   let notice: string | undefined;
   let update = new AbortController();
   let expired = false;
-  function retry(res: ServerResponse, bytes: Buffer | undefined, reason: "changed" | "rejected" | "incomplete") {
+  function retry(res: ServerResponse, reason: "rejected" | "incomplete") {
     if (expired) return res.end(fail("link_expired", "The private link expired. Finish verification in the existing RTI Online window."));
-    challenge = bytes;
-    verificationUrl = page.url();
-    // Retire the old POST address. Refreshing the private tab cannot submit the old answers again.
-    path = "/" + randomUUID();
-    notice = reason === "incomplete" ? "Verification is incomplete."
-      : reason === "changed" ? "The security code changed before submission." : "RTI Online rejected the security code.";
-    notice += " Re-enter your email OTP" + (challenge ? " and answer the current image" : "") + ". No new OTP was requested.";
+    notice = reason === "incomplete"
+      ? "Complete the required fields in the private tab. Nothing was submitted."
+      : "RTI Online rejected the security code. Re-enter your email OTP and answer the current image.";
+    notice += " No new OTP was requested.";
     info(reason === "incomplete" ? "verification.incomplete" : "captcha.retry", { step: "otp", reason });
     update.abort({ retry: true, message: notice });
+    // A 204 keeps the private form and its unsent answers in the user's browser.
+    if (reason === "incomplete") return res.writeHead(204).end();
+    verificationUrl = page.url();
+    // Retire the rejected POST address so a refresh cannot resubmit the old answers.
+    path = "/" + randomUUID();
     res.writeHead(303, { Location: path }).end();
   }
   function fail(reason: string, message: string) {
@@ -114,16 +116,12 @@ export async function privateOtpLink({ page, verification, activity }: Session) 
       const code = fields.get("code")?.trim();
       const answer = fields.get("captcha")?.trim();
       if (!await verification.isCurrentOtp(verificationUrl)) {
-        return res.end(fail("challenge_changed", "The RTI verification page or security code changed. Nothing was sent."));
+        return res.end(fail("page_changed", "The RTI verification page changed. Nothing was sent."));
       }
-      if (!code || (challenge && !answer)) return retry(res, await otp.challenge(), "incomplete");
-      if (challenge) {
-        const current = await otp.captcha.screenshot();
-        if (!challenge.equals(current)) return retry(res, current, "changed");
-      }
+      if (!code || (challenge && !answer)) return retry(res, "incomplete");
       const outcome = await verification.verifyOtp(code, challenge ? answer : undefined);
       if (outcome === "needsInput" && activity.submissions === submissions && await verification.isCurrentOtp(verificationUrl)) {
-        return retry(res, await otp.challenge(), "incomplete");
+        return retry(res, "incomplete");
       }
       if (outcome === "verified") {
         close();
@@ -134,7 +132,8 @@ export async function privateOtpLink({ page, verification, activity }: Session) 
         return res.end(fail("unexpected_page", "The verification screen changed, but the RTI application form did not appear. Verification could not be confirmed."));
       }
       if (challenge && outcome === "rejected") {
-        return retry(res, await otp.captcha.refresh(challenge), "rejected");
+        challenge = await otp.challenge();
+        return retry(res, "rejected");
       }
       if (activity.submissions === submissions) return res.end(fail("submission_blocked", "The OTP form did not send a verification request. Check the required fields in RTI Online."));
       res.end(fail("verification_incomplete", "RTI Online did not open the application after verification. Check the OTP and security code in the existing window."));

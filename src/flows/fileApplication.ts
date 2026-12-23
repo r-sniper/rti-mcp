@@ -5,7 +5,7 @@ import { chatImage } from "../chat-image.js";
 import { FormValidationError, type FormChecks } from "../components/ValidationMessages.js";
 import type { Authority } from "../directory.js";
 import type { ApplicantChanges, Draft } from "../inputs.js";
-import { stage } from "../log.js";
+import { info, stage } from "../log.js";
 import { PreviewPage } from "../pages/PreviewPage.js";
 import { reply } from "../replies.js";
 import type { Session } from "../session.js";
@@ -15,7 +15,7 @@ const checkStatus = "The verified form changed or submission is uncertain. Check
 
 export class Filing {
   private current?: () => Promise<boolean>;
-  private review?: { id: string; preview: PreviewPage; image?: Buffer };
+  private review?: { id: string; preview: PreviewPage; hasCaptcha: boolean };
   payment?: Payment;
 
   constructor(private readonly session: Session, private readonly draft: Draft) {}
@@ -90,7 +90,7 @@ export class Filing {
     const id = randomUUID();
     const image = applicant.belowPovertyLine ? undefined : await preview.challenge();
     this.current = current;
-    this.review = { id, preview, image };
+    this.review = { id, preview, hasCaptcha: !!image };
     const details = notice + authority.name + "\n\n" + text + "\n\n"
       + "Use the user's approval only for this exact authority and text. Call draft_rti in edit mode with internal approvedDraftId " + id;
     if (image) {
@@ -102,7 +102,7 @@ export class Filing {
 
   async submit(id: string, answer?: string) {
     const review = this.review;
-    if (review?.id !== id || !!review.image !== !!answer) throw new Error("Use the latest draft ID and only the answer for its CAPTCHA, if shown.");
+    if (review?.id !== id || review.hasCaptcha !== !!answer) throw new Error("Use the latest draft ID and only the answer for its CAPTCHA, if shown.");
     // Only one call can use a review, even if another arrives during a browser action.
     let current = this.current;
     this.review = undefined;
@@ -117,7 +117,7 @@ export class Filing {
         await this.session.showBrowser();
         return reply("Upload the BPL certificate, complete the security code and submit in Chrome. Use save_record when the result appears.");
       }
-      if (current && !review.image && await application.needsPreview()) {
+      if (current && !review.hasCaptcha && await application.needsPreview()) {
         stage("opening the RTI preview");
         await application.preview();
         // The portal can replace the form with a separate read-only preview.
@@ -126,17 +126,16 @@ export class Filing {
       }
       if (await preview.hasMakePayment()) {
         stage("submitting the application for payment");
-        const image = await preview.challenge();
-        if (image && !review.image?.equals(image)) {
-          return this.showReview(review.image ? "The application CAPTCHA changed. " : "", current);
-        }
-        if (review.image && !image) throw new Error(checkStatus);
+        const hasCaptcha = await preview.hasCaptcha();
+        if (hasCaptcha && !review.hasCaptcha) return this.showReview("", current);
+        if (review.hasCaptcha && !hasCaptcha) throw new Error(checkStatus);
         if (answer) {
-          if (!await preview.enterCaptcha(answer)) return this.showReview("The security code field changed. ", current);
+          await preview.captcha.fill(answer);
           if (current) await application.form.verify(this.draft, email);
         }
-        const fresh = await preview.submitForPayment(this.draft.text, image);
-        if (fresh) {
+        const result = await preview.submitForPayment(this.draft.text);
+        if (result === "rejected") {
+          info("captcha.retry", { step: "application", reason: result });
           return this.showReview("RTI Online rejected the security code. ", application.form.checkpoint(this.draft, email).reviewed);
         }
       }

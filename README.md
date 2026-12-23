@@ -73,4 +73,6 @@ The first failure usually identifies the specific Playwright operation. Enclosin
 
 For focus issues, the `browser.session` debug event includes the OS, Chrome version and requested background mode. A `bringToFront` operation records when the server asked Chrome to come forward. Please include the chat client and which window actually came forward at each step in a report.
 
+For CAPTCHA issues, look for `captcha.image.captured` in debug logs. Each successful capture records the PNG size in bytes. The event omits the URL, image contents and answer. Chrome can reload the image between captures without producing a log entry. A `captcha.retry` event means the portal rejected the answer.
+
 Debug logs can contain portal text, selectors and browser error details. Review them before sharing.

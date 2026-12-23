@@ -43,7 +43,7 @@ export class OtpForm {
   async submitCode(code: string, answer: string | undefined, destination: Locator) {
     const checks = new FormChecks();
     checks.add("OTP", await this.otp.fill(code));
-    if (answer) checks.add("CAPTCHA", await this.captcha.fill(answer));
+    if (answer) await this.captcha.fill(answer);
     await this.verify(code, answer, checks);
     return performAction(this.submit, this.activity, destination, { captcha: true });
   }
