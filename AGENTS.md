@@ -3,6 +3,8 @@
 - No defensive coding.
 - Follow SOLID principles.
 - Code to interfaces. Give each class a single responsibility and keep it open for extension and closed for modification.
+- When implementations share a workflow, use the Template Method pattern to define it once in a base class. Let subclasses implement only the steps that vary.
+- Use composition to expose a unified interface to callers and delegate operations to child components.
 - Keep it simple, silly.
 - Run a small initial smoke check if useful. Leave end-to-end testing to the user and do not add test files for now.
 - Open pull requests as ready for review by default. Use draft mode only when the user explicitly requests it.
