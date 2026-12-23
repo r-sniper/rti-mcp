@@ -6,6 +6,17 @@ export function reply(text: string) {
   return { content: [{ type: "text" as const, text }] };
 }
 
+// Send only the cropped challenge to the client. Chrome or the private form
+// displays it to the user when the client can't provide an answer.
+export function captchaReply(image: Buffer, instructions: string): CallToolResult {
+  return {
+    content: [
+      { type: "image", mimeType: "image/png", data: image.toString("base64"), annotations: { audience: ["assistant"] } },
+      { type: "text", text: instructions },
+    ],
+  };
+}
+
 // Keep corrections actionable, including replies that carry a new CAPTCHA.
 export function validation(result: CallToolResult, errors: FormValidationError["issues"]) {
   return { ...result, structuredContent: { status: "validation_failed", errors } };

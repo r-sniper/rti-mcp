@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { CaptchaChallenge } from "./components/Captcha.js";
 import { debug, info } from "./log.js";
 import type { Session } from "./session.js";
 import { ActionError } from "./utils/errors.js";
@@ -33,13 +34,13 @@ function prompt(image?: Buffer, notice?: string) {
 </form><small>Never enter a bank or payment code here.</small></main>`;
 }
 
+export type OtpChallenge = CaptchaChallenge & { answer?: string };
+
 // The OTP goes from the user's browser to Playwright, outside the MCP conversation.
-export async function privateOtpLink({ page, verification, activity }: Session) {
+export async function privateOtpLink({ page, verification, activity }: Session, challenge?: OtpChallenge) {
   let path = "/" + randomUUID();
   let verificationUrl = page.url();
   const { otp } = verification;
-  let challenge = await otp.challenge();
-  const hasCaptcha = !!challenge;
   let notice: string | undefined;
   let update = new AbortController();
   let expired = false;
@@ -87,17 +88,19 @@ export async function privateOtpLink({ page, verification, activity }: Session) 
   }
   page.once("close", close);
   page.on("load", onLoad);
-  info("verification.link.ready", { hasCaptcha });
+  info("verification.link.ready", { hasCaptcha: !!challenge });
 
   server.on("request", async (req, res) => {
     res.setHeader("Connection", "close");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
-    if (req.headers.host !== host || req.url !== path || !server.listening) return res.writeHead(404).end();
+    // Chat clients may append tracking parameters to the private link.
+    const requestPath = req.url?.split("?", 1)[0];
+    if (req.headers.host !== host || requestPath !== path || !server.listening) return res.writeHead(404).end();
     if (req.method === "GET") {
       debug("verification.link.opened");
-      return res.end(layout + prompt(challenge, notice));
+      return res.end(layout + prompt(challenge?.answer ? undefined : challenge?.image, notice));
     }
     if (req.method !== "POST" || req.headers.origin !== origin) return res.writeHead(403).end();
 
@@ -114,12 +117,18 @@ export async function privateOtpLink({ page, verification, activity }: Session) 
       const fields = new URLSearchParams(body);
       if (expired || !server.listening) return res.end(fail("link_closed", "The verification link has closed. Nothing was sent."));
       const code = fields.get("code")?.trim();
-      const answer = fields.get("captcha")?.trim();
+      const answer = challenge?.answer ?? fields.get("captcha")?.trim();
+      const challengeId = challenge?.id;
+      debug("verification.otp.received", { challengeId, otp: code });
       if (!await verification.isCurrentOtp(verificationUrl)) {
         return res.end(fail("page_changed", "The RTI verification page changed. Nothing was sent."));
       }
       if (!code || (challenge && !answer)) return retry(res, "incomplete");
+      if (challenge) debug("captcha.submitting", {
+        step: "otp", challengeId, source: challenge.answer ? "client" : "private_form", answer,
+      });
       const outcome = await verification.verifyOtp(code, challenge ? answer : undefined);
+      if (challenge) debug("captcha.result", { step: "otp", challengeId, outcome });
       if (outcome === "needsInput" && activity.submissions === submissions && await verification.isCurrentOtp(verificationUrl)) {
         return retry(res, "incomplete");
       }
@@ -133,6 +142,7 @@ export async function privateOtpLink({ page, verification, activity }: Session) 
       }
       if (challenge && outcome === "rejected") {
         challenge = await otp.challenge();
+        if (challenge) debug("captcha.fallback", { step: "otp", challengeId: challenge.id });
         return retry(res, "rejected");
       }
       if (activity.submissions === submissions) return res.end(fail("submission_blocked", "The OTP form did not send a verification request. Check the required fields in RTI Online."));
@@ -147,7 +157,7 @@ export async function privateOtpLink({ page, verification, activity }: Session) 
     }
   });
   return {
-    url: origin + path, close, hasCaptcha,
+    url: origin + path, close,
     get active() { return server.listening || submitting; },
     get signal() { return update.signal; },
     takeRetry() {

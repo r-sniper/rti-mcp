@@ -56,9 +56,13 @@ Restart the client.
 
 With chat verification, Chrome starts minimized. You can restore the window at any time. Validation messages and payment errors stay in chat. The server brings Chrome forward for a BPL certificate upload, for bank or card entry, or when you select **Choose in Chrome**. Direct Chrome verification and lookups open in the foreground.
 
+After you approve CAPTCHA assistance, the server sends the client a cropped image at email entry, on the OTP screen if a CAPTCHA appears, and on the application form. If the client can't answer or the portal rejects the answer, use the image in the RTI Online Chrome window for email entry and the application, or on the private verification page for the OTP step. Enter the emailed OTP only on the private page or RTI Online. You can also choose **Chrome** verification at the start.
+
 ## Diagnose a browser failure
 
 Add `--debug` after the path to `dist/index.js` in your MCP client configuration, or set `RTI_MCP_LOG_LEVEL=debug` for the server. Restart the server after changing the configuration or rebuilding the code.
+
+**Debug mode saves sensitive data locally.** It records CAPTCHA answers and RTI email OTPs in plaintext in the daily log and saves the CAPTCHA images in `~/.rti-mcp/logs/captchas/`. The images and values remain on disk after the verification link expires. Enable debug mode only while troubleshooting. Remove the flag or environment setting and restart the server afterward. Keep the logs and images private, redact them before sharing and delete them when finished.
 
 The server writes daily JSON Lines files under `~/.rti-mcp/logs/`. Search for the log reference from the tool response. A `tool.validation_failed` event records the step that needs correction, even with debug logging off. In PowerShell, replace the example reference with yours.
 
@@ -73,6 +77,19 @@ The first failure usually identifies the specific Playwright operation. Enclosin
 
 For focus issues, the `browser.session` debug event includes the OS, Chrome version and requested background mode. A `bringToFront` operation records when the server asked Chrome to come forward. Please include the chat client and which window actually came forward at each step in a report.
 
-For CAPTCHA issues, look for `captcha.image.captured` in debug logs. Each successful capture records the PNG size in bytes. The event omits the URL, image contents and answer. Chrome can reload the image between captures without producing a log entry. A `captcha.retry` event means the portal rejected the answer.
+### Trace a CAPTCHA or email verification
+
+Use `ref` to follow one tool call and `challengeId` to follow a challenge across calls. On the application screen the same ID is called `approvedDraftId` in the tool input. The three steps are `email`, `otp` and `application`.
+
+| Debug event | What to check |
+| --- | --- |
+| `captcha.image.captured` | Open `imagePath` to see the exact PNG captured for this challenge. A retry gets a new ID and file. |
+| `tool.started` | Check which tool the client called and whether it supplied an `answer` with the matching ID. |
+| `captcha.fallback` | The server requested manual help. |
+| `verification.otp.received` | The private form received the RTI email OTP. |
+| `captcha.submitting` | Compare the answer used for this attempt with the image. The source is `client` for MCP input, including answers relayed from chat, or `private_form` for direct entry. |
+| `captcha.result` | Check the outcome alongside `form.validation_message`, `captcha.retry` or `verification.succeeded`. |
+
+The OTP screen's CAPTCHA answer can arrive minutes before the private form submits both values. Use the timestamps to distinguish receipt from submission. An image shows what the server captured at that moment. The portal can change the image later. Direct entry in the portal's Chrome window bypasses the private form.
 
 Debug logs can contain portal text, selectors and browser error details. Review them before sharing.

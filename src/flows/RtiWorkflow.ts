@@ -35,7 +35,7 @@ export class RtiWorkflow {
     stage("checking the login session");
     const { action, email } = input;
     if (action !== this.session?.action || email !== this.session.email) {
-      if (input.answer) throw new Error("This login CAPTCHA is no longer active. The answer was not sent.");
+      if (input.challengeId) throw new Error("This login CAPTCHA is no longer active. The answer was not sent.");
       if (action === "request" && (this.confirmation?.email !== email || this.confirmation.id !== input.acceptedUndertakingId)) {
         this.confirmation = { id: randomUUID(), email };
         return reply("Show these points verbatim with the intended request. Wait for explicit confirmation before calling login with the same email and internal acceptedUndertakingId "

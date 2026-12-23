@@ -40,7 +40,7 @@ export class PreviewPage {
   }
 
   async challenge() {
-    if (await this.hasCaptcha()) return this.captcha.screenshot();
+    if (await this.hasCaptcha()) return this.captcha.screenshot("application");
   }
 
   hasMakePayment() {

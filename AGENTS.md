@@ -15,6 +15,11 @@
 - Let the same tool correct individual fields in place. Keep an approval only while the inputs it covers remain unchanged.
 - Check the status of an uncertain submission before retrying. Clear workflow state after confirmed completion.
 
+## Debug logging
+
+- When `--debug` or `RTI_MCP_LOG_LEVEL=debug` is enabled, local diagnostics may include private and sensitive data needed to reproduce failures. Preserve the exact CAPTCHA PNGs, client and manual answers, and RTI email OTPs for verification debugging. Correlate tool calls, challenge IDs, fallback, submission and portal outcomes, including retries.
+- Keep these values and images out of normal logs, MCP diagnostic replies, commits and shared reports. Debug logging failures must never interrupt the workflow. Document changes to sensitive debug output in `README.md`.
+
 ## Browser automation
 
 Use the Page Object Model with composition. Follow the existing structure when adding or changing a workflow.

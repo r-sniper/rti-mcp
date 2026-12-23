@@ -31,7 +31,7 @@ export class OtpForm {
     if (hasCaptcha !== await input.isVisible() || (!hasCaptcha && await prompt.isVisible())) {
       throw new Error("The OTP security challenge could not be displayed. Complete verification in the existing RTI Online window.");
     }
-    return hasCaptcha ? this.captcha.screenshot() : undefined;
+    return hasCaptcha ? this.captcha.screenshot("otp") : undefined;
   }
 
   async verify(code: string, answer?: string, checks = new FormChecks()) {

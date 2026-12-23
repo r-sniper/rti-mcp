@@ -46,6 +46,14 @@ export class VerificationPage {
     throw new Error("RTI Online did not show a recognizable OTP form. Check the existing window before requesting another code.");
   }
 
+  async otpChallenge() {
+    const { page, activity } = this.context;
+    const url = page.url();
+    const { submissions } = activity;
+    const challenge = await this.otp.challenge();
+    if (challenge) return { ...challenge, currentOtp: async () => activity.submissions === submissions && this.isCurrentOtp(url) };
+  }
+
   async isCurrentOtp(url: string) {
     return this.context.page.url() === url && this.otp.code.isVisible();
   }
