@@ -18,7 +18,7 @@ Show the private link immediately. Only the user may open it. Call login with th
 A different email requires a new login and undertaking. A change to authority or text needs fresh approval of the exact request. Keep approval for applicant corrections. Never infer consent from a previous filing.
 For the approved request call draft_rti in edit mode with approvedDraftId and the current CAPTCHA answer if required. Make Payment opens payment options. Only the user authorizes payment. Use a fresh answer after every edit. If no CAPTCHA is required, submit only with explicit filing authorization. Follow the BPL handoff when applicable.
 3. Only when draft_rti confirms the payment screen, call make_payment with just draftId. Let the user choose once. Use a single multiple-choice question if the client lacks a picker. Only show a QR returned by make_payment. Never authorize payment yourself.
-Wait for the user to finish in their bank app or Chrome, then call save_record on return to RTI Online.
+After make_payment attempts the handoff, never reopen payment options or call make_payment again for that draft. Wait for the user to finish in their bank app or Chrome, then call save_record on return to RTI Online.
 For errors and validation failures, report the last confirmed progress, failed step, observed problem, next action and log reference. Say when a retry stopped before changing any fields. Never infer why a field was blank or claim the portal rejected a value without explicit evidence.
 On tool errors stop polling. If submission or payment is uncertain, use login for history or reconciliation. Never replay a filing or payment.`;
 

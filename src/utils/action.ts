@@ -12,7 +12,7 @@ type Destination = Locator | ((url: URL) => boolean);
 interface ActionOptions {
   captcha?: boolean;
   timeout?: number;
-  confirmation?: { url: string; message: string };
+  confirmation?: { url: string; message: string; waitForRedirectOnDismissal?: boolean };
 }
 
 /** A click completes only when its destination is observed. Never repeat an uncertain action. */
@@ -42,10 +42,12 @@ async function clickAndWait(button: Locator, activity: Activity, destination: De
     const message = event.message();
     debug("form.dialog", { type, message });
     // Only the first dialog on the initiating page can be approved by this click.
-    const accept = type === "confirm" && confirmation?.message === message && page.url() === confirmation.url;
+    const expected = type === "confirm" && page.url() === confirmation?.url ? confirmation : undefined;
+    const accept = expected?.message === message;
     confirmation = undefined;
     await respondToDialog(button, event, accept);
-    if (accept) return; // The destination still has to appear.
+    // Some forms navigate even after Cancel. The destination still has to appear.
+    if (accept || expected?.waitForRedirectOnDismissal) return;
     if (type !== "alert") dialog.resolve("blocked");
     else if (options.captcha && Captcha.rejected.test(message)) dialog.resolve("captcha");
     // An alert can precede a redirect. Wait for the destination or a visible validation error.
