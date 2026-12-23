@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chatImage } from "../chat-image.js";
-import { FormValidationError } from "../components/ValidationMessages.js";
+import { FormValidationError, type FormChecks } from "../components/ValidationMessages.js";
 import type { Authority } from "../directory.js";
 import type { ApplicantChanges, Draft } from "../inputs.js";
 import { stage } from "../log.js";
@@ -30,10 +30,8 @@ export class Filing {
     const { application, email } = this.session;
     stage("filling the application");
     await application.ready();
-    await application.authority.select(this.draft.authority);
-    await application.applicant.fill(this.draft.applicant, email);
-    await application.enterRequest(this.draft.text);
-    return this.validate(0, "");
+    const checks = await application.form.fill(this.draft, email);
+    return this.validate(checks, "");
   }
 
   async edit(fields: ApplicantChanges, authority?: Authority, text?: string) {
@@ -45,37 +43,35 @@ export class Filing {
     if (!await current()) throw new Error(checkStatus);
 
     stage("editing the application");
-    const previousLines = this.draft.applicant.address.length;
-    await application.captcha.clearAnswer();
-    if (authority) {
-      await application.authority.select(authority);
-      this.draft.authority = authority;
+    try {
+      await application.form.captcha.clearAnswer();
+    } catch (error) {
+      if (!(error instanceof FormValidationError)) throw error;
+      this.current = current;
+      return reply(error.message + " Then retry the edit. No changes were applied.");
     }
-    await application.applicant.update(fields, previousLines);
+    const checks = await application.form.fill({ applicant: fields, authority, text });
+    if (authority) this.draft.authority = authority;
     Object.assign(this.draft.applicant, fields);
-    if (text) {
-      await application.enterRequest(text);
-      this.draft.text = text;
-    }
+    if (text) this.draft.text = text;
     const changed = [...Object.keys(fields), authority && "authority", text && "request text"].filter(Boolean);
     const summary = "Re-entered " + changed.join(", ") + ". ";
-    return this.validate(previousLines, summary);
+    return this.validate(checks, summary);
   }
 
-  private async validate(previousLines: number, summary: string) {
+  private async validate(checks: FormChecks, summary: string) {
     const { application, email, folder } = this.session;
     stage("validating the application");
-    const current = application.checkpoint(this.draft, email);
-    if (!await current()) throw new Error(checkStatus);
+    const { editable, reviewed } = application.form.checkpoint(this.draft, email);
+    if (!await editable()) throw new Error(checkStatus);
     try {
-      await application.applicant.checkRetained(this.draft.applicant, previousLines);
-      await application.validate();
+      await application.form.verify(this.draft, email, checks);
     } catch (error) {
-      return this.blocked(error, current);
+      return this.blocked(error, editable);
     }
     await mkdir(folder, { recursive: true });
     await application.savePreview(join(folder, "application.png"));
-    return this.showReview(summary, current);
+    return this.showReview(summary, reviewed);
   }
 
   private async blocked(error: unknown, current?: () => Promise<boolean>) {
@@ -115,7 +111,7 @@ export class Filing {
     let { preview } = review;
     if (!preview.isCurrent() || (current && !await current())) throw new Error(checkStatus);
     try {
-      if (current) await application.applicant.checkRetained(this.draft.applicant, 0);
+      if (current) await application.form.verify(this.draft, email);
       await writeFile(join(folder, "approved.txt"), this.draft.authority.name + "\n\n" + this.draft.text);
       if (this.draft.applicant.belowPovertyLine) {
         await this.session.showBrowser();
@@ -135,10 +131,13 @@ export class Filing {
           return this.showReview(review.image ? "The application CAPTCHA changed. " : "", current);
         }
         if (review.image && !image) throw new Error(checkStatus);
-        if (answer) await preview.enterCaptcha(answer);
+        if (answer) {
+          if (!await preview.enterCaptcha(answer)) return this.showReview("The security code field changed. ", current);
+          if (current) await application.form.verify(this.draft, email);
+        }
         const fresh = await preview.submitForPayment(this.draft.text, image);
         if (fresh) {
-          return this.showReview("RTI Online rejected the security code. ", application.checkpoint(this.draft, email));
+          return this.showReview("RTI Online rejected the security code. ", application.form.checkpoint(this.draft, email).reviewed);
         }
       }
     } catch (error) {

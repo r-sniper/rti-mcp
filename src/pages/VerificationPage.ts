@@ -54,7 +54,7 @@ export class VerificationPage {
   async verifyOtp(code: string, answer?: string) {
     const { page } = this.context;
     const application = ApplicationPage.requestField(page);
-    const outcome = await this.otp.verify(code, answer, application).catch(error => {
+    const outcome = await this.otp.submitCode(code, answer, application).catch(error => {
       if (error instanceof FormValidationError
         && error.issues.every(({ field }) => /^(?:otp|one[- ]time (?:code|password)|captcha|security code)$/i.test(field))) return "needsInput";
       throw error;

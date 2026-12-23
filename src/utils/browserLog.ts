@@ -72,7 +72,7 @@ export function respondToDialog(button: Locator, dialog: Dialog, accept: boolean
 const factories = new Set(["locator", "filter", "and", "or", "first", "last", "nth", "describe"]);
 const operations = new Set([
   "goto", "waitForURL", "waitForLoadState", "waitForEvent", "bringToFront", "screenshot", "pdf",
-  "fill", "blur", "check", "uncheck", "focus", "click", "selectOption", "waitFor", "press",
+  "fill", "blur", "check", "uncheck", "setChecked", "focus", "click", "selectOption", "waitFor", "press",
   "isVisible", "isChecked", "isEnabled", "isEditable", "inputValue", "count", "innerText", "allInnerTexts",
   "evaluate", "evaluateAll", "elementHandles", "getAttribute", "textContent", "setInputFiles",
 ]);

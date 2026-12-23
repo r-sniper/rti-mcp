@@ -1,7 +1,9 @@
 import type { Locator, Page } from "playwright-core";
 import type { Activity } from "../utils/activity.js";
 import { named } from "../utils/browserLog.js";
+import { TextBox } from "./fields/TextBox.js";
 import type { PortalForm } from "./PortalForm.js";
+import { FormValidationError } from "./ValidationMessages.js";
 
 const label = /security code|captcha/i;
 const codeField = '[name="6_letters_code"]';
@@ -21,6 +23,7 @@ export class Captcha {
   readonly input: Locator;
   readonly image: Locator;
   readonly prompt: Locator;
+  private readonly answer: TextBox;
   private readonly refreshButton: Locator;
 
   constructor(root: Locator | Page, private readonly activity: Activity, variant: "email" | "standard" = "standard") {
@@ -37,6 +40,7 @@ export class Captcha {
       this.image = root.locator(`${captchaImage}:visible, img[src*="captcha" i]:visible`).first();
     }
     named(this.input, "input", "Captcha");
+    this.answer = new TextBox(this.input, activity, { blur: false });
     named(this.image, "image", "Captcha");
     const form = this.image.locator("xpath=ancestor::form[1]");
     this.refreshButton = form.locator('a, button[type=button], [role=button]:not(button), span[onclick]')
@@ -49,14 +53,17 @@ export class Captcha {
     await this.input.focus();
   }
 
-  async enter(answer: string) {
-    await this.input.fill(answer);
+  fill(answer: string) {
+    return this.answer.fill(answer);
+  }
+
+  verify(answer: string) {
+    return this.answer.verify(answer);
   }
 
   async clearAnswer() {
-    if (await this.input.isVisible()) {
-      await this.enter("");
-      await this.activity.ready();
+    if (await this.input.isVisible() && !(await this.fill("")).matches) {
+      throw new FormValidationError([{ field: "CAPTCHA", message: "Clear the security code in the current window." }]);
     }
   }
 

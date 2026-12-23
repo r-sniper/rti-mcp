@@ -1,66 +1,58 @@
-import type { Locator } from "playwright-core";
 import type { Applicant, ApplicantChanges } from "../inputs.js";
 import { named } from "../utils/browserLog.js";
 import { AddressForm } from "./AddressForm.js";
+import { Checkable } from "./fields/Checkable.js";
+import { ComboBox } from "./fields/ComboBox.js";
+import { TextBox } from "./fields/TextBox.js";
 import type { PortalForm } from "./PortalForm.js";
-import { FormValidationError } from "./ValidationMessages.js";
+import type { FormChecks } from "./ValidationMessages.js";
 
 export class ApplicantDetails {
-  readonly address: AddressForm;
-  private readonly name: Locator;
-  private readonly bpl: Locator;
-  private readonly emails: Locator[];
+  private readonly address: AddressForm;
+  private readonly name: TextBox;
+  private readonly bpl: ComboBox;
+  private readonly emails: [string, TextBox][];
 
   constructor(private readonly form: PortalForm) {
+    const { activity } = form;
     this.address = new AddressForm(form);
-    this.name = named(form.field(/^[\s*]*Name\s*:?$/i), "name", "ApplicantDetails");
-    this.bpl = named(form.field(/Below Poverty Line/i, "select"), "belowPovertyLine", "ApplicantDetails");
-    this.emails = [
-      named(form.field(/^[\s*]*E-?mail[\s-]*ID/i, "input:visible"), "email", "ApplicantDetails"),
-      named(form.field(/Confirm E-?mail/i, "input:visible"), "confirmEmail", "ApplicantDetails"),
-    ];
+    this.name = new TextBox(named(form.field(/^[\s*]*Name\s*:?$/i), "name", "ApplicantDetails"), activity);
+    this.bpl = new ComboBox(named(form.field(/Below Poverty Line/i, "select"), "belowPovertyLine", "ApplicantDetails"), activity);
+    const email = named(form.field(/^[\s*]*E-?mail[\s-]*ID/i, "input:visible"), "email", "ApplicantDetails");
+    const confirm = named(form.field(/Confirm E-?mail/i, "input:visible"), "confirmEmail", "ApplicantDetails");
+    this.emails = [["Email", new TextBox(email, activity)], ["Confirm email", new TextBox(confirm, activity)]];
   }
 
   private gender(value: Applicant["gender"]) {
     const choice = this.form.root.getByRole("radio", { name: value, exact: true });
     const radio = this.form.row(/^[\s*]*Gender/i).locator('input[type=radio][value="' + value[0] + '" i]');
-    return named(choice.or(radio), "gender", "ApplicantDetails");
+    return new Checkable(named(choice.or(radio), "gender", "ApplicantDetails"), this.form.activity);
   }
 
-  async matchesEmail(email: string) {
-    for (const input of this.emails) {
-      if (await input.isVisible() && await input.inputValue() !== email) return false;
+  async fill(changes: ApplicantChanges, checks: FormChecks, email?: string) {
+    if (email) {
+      for (const [label, input] of this.emails) {
+        if (await input.locator.isVisible() && await input.locator.isEditable()) checks.add(label, await input.fill(email));
+      }
     }
-    return true;
-  }
-
-  async fill(applicant: Applicant, email: string) {
-    for (const input of this.emails) {
-      if (await input.isVisible() && await input.isEditable()) await this.form.fill(input, email);
-    }
-    await this.update(applicant);
-  }
-
-  async update(changes: ApplicantChanges, previousLines = 0) {
     const { name, gender, belowPovertyLine } = changes;
-    if (name) await this.form.fill(this.name, name);
-    if (gender) {
-      await this.gender(gender).check();
-      await this.form.activity.ready();
-    }
-    await this.address.fill(changes, previousLines);
-    if (belowPovertyLine !== undefined) await this.form.select(this.bpl, belowPovertyLine ? "Yes" : "No");
+    if (name) checks.add("Name", await this.name.fill(name));
+    if (gender) checks.add("Gender", await this.gender(gender).fill(true));
+    await this.address.fill(changes, checks);
+    if (belowPovertyLine !== undefined) checks.add("BPL", await this.bpl.fill(belowPovertyLine ? "Yes" : "No"));
   }
 
-  async checkRetained(applicant: Applicant, previousLines: number) {
-    const { name, gender, address, pinCode, state, belowPovertyLine } = applicant;
-    const missing: string[] = [];
-    if (await this.name.inputValue() !== name) missing.push("Name");
-    if (!await this.gender(gender).isChecked()) missing.push("Gender");
-    if (!await this.address.retained(address, previousLines)) missing.push("Address");
-    if (pinCode !== undefined && await this.address.pinCode.inputValue() !== (pinCode ?? "")) missing.push("Pin code");
-    if (!await this.form.selected(this.address.state, state)) missing.push("State");
-    if (!await this.form.selected(this.bpl, belowPovertyLine ? "Yes" : "No")) missing.push("BPL");
-    if (missing.length) throw new FormValidationError(missing.map(field => ({ field, message: "The form did not retain this value." })));
+  async verifyEmail(email: string, checks: FormChecks) {
+    for (const [label, input] of this.emails) {
+      if (await input.locator.isVisible()) checks.add(label, await input.verify(email));
+    }
+  }
+
+  async verify(applicant: Applicant, email: string, checks: FormChecks) {
+    await this.verifyEmail(email, checks);
+    checks.add("Name", await this.name.verify(applicant.name));
+    checks.add("Gender", await this.gender(applicant.gender).verify(true));
+    await this.address.verify(applicant, checks);
+    checks.add("BPL", await this.bpl.verify(applicant.belowPovertyLine ? "Yes" : "No"));
   }
 }
