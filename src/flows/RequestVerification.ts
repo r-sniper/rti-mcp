@@ -9,7 +9,7 @@ import { reply } from "../replies.js";
 import type { Session } from "../session.js";
 
 export class RequestVerification {
-  private challenge?: { id: string; bytes: Buffer };
+  private challengeId?: string;
   private link?: Awaited<ReturnType<typeof privateOtpLink>>;
   private manual = false;
 
@@ -19,7 +19,7 @@ export class RequestVerification {
   async login(input: PortalInput): Promise<CallToolResult | undefined> {
     const { verification, action, email } = this.session;
     // The user can finish in Chrome while chat still holds the email CAPTCHA.
-    if (this.challenge && await this.session.application.isOpen()) {
+    if (this.challengeId && await this.session.application.isOpen()) {
       this.close();
       return;
     }
@@ -28,13 +28,11 @@ export class RequestVerification {
     const current = verification.email.checkpoint();
     try {
       if (input.answer) {
-        const challenge = this.challenge;
-        if (!challenge || challenge.id !== input.challengeId) throw new Error("Use only the latest login CAPTCHA.");
-        this.challenge = undefined;
+        if (!this.challengeId || this.challengeId !== input.challengeId) throw new Error("Use only the latest login CAPTCHA.");
+        this.challengeId = undefined;
         stage("requesting email OTP");
-        const result = await verification.requestOtp(email, challenge.bytes, input.answer);
-        if (result === "changed") return this.showCaptcha("changed");
-        if (result === "rejected") return this.showCaptcha("rejected", challenge.bytes);
+        const result = await verification.requestOtp(email, input.answer);
+        if (result === "rejected") return this.showCaptcha("rejected");
 
         stage("preparing private verification");
         this.link = await privateOtpLink(this.session);
@@ -42,7 +40,7 @@ export class RequestVerification {
         return reply(`[Enter the RTI ${fields} privately](${this.link.url}). The link stays available for up to five minutes. You can also verify in the existing Chrome window. Keep codes out of chat.\nShow the link now, then call login with just the same email to wait.`);
       }
 
-      if (this.challenge) return this.showCaptcha();
+      if (this.challengeId) return reply("Wait for the user's answer to the displayed CAPTCHA. Call login with the same email, answer and internal challengeId " + this.challengeId);
       stage("preparing email verification");
       await verification.email.fill(email, action === "status" ? input.registration : undefined);
       if (action !== "request") return reply("Complete verification in Chrome, then use save_record when the result appears.");
@@ -55,16 +53,14 @@ export class RequestVerification {
     }
   }
 
-  private async showCaptcha(retry?: "changed" | "rejected", previous?: Buffer) {
+  private async showCaptcha(retry?: "rejected") {
     stage("email CAPTCHA");
-    const bytes = await this.session.verification.emailChallenge(previous);
-    const id = randomUUID();
-    this.challenge = { id, bytes };
+    const bytes = await this.session.verification.emailChallenge();
+    this.challengeId = randomUUID();
     if (retry) info("captcha.retry", { step: "email", reason: retry });
-    const notice = retry === "rejected" ? "The portal rejected the security code. "
-      : retry ? "The security code changed before submission. " : "";
+    const notice = retry ? "The portal rejected the security code. " : "";
     return chatImage(this.session.page, bytes, "RTI Online CAPTCHA",
-      notice + "Ask only for the user's answer. Call login with the same email, answer and internal challengeId " + id);
+      notice + "Ask only for the user's answer. Call login with the same email, answer and internal challengeId " + this.challengeId);
   }
 
   private async wait() {
@@ -90,7 +86,7 @@ export class RequestVerification {
   }
 
   close() {
-    this.challenge = undefined;
+    this.challengeId = undefined;
     this.link?.close();
   }
 }

@@ -34,13 +34,12 @@ export class VerificationPage {
     return this.email;
   }
 
-  emailChallenge(previous?: Buffer) {
-    return this.requestForm.challenge(previous);
+  emailChallenge() {
+    return this.requestForm.challenge();
   }
 
-  async requestOtp(email: string, challenge: Buffer, answer: string) {
-    const outcome = await this.requestForm.requestOtp(email, challenge, answer, this.otp.code);
-    if (outcome === "changed") return "changed";
+  async requestOtp(email: string, answer: string) {
+    const outcome = await this.requestForm.requestOtp(email, answer, this.otp.code);
     if (!onPortal(this.context.page)) throw new Error("Continue directly on RTI Online.");
     if (await this.otp.code.isVisible()) return "advanced";
     if (outcome === "captcha" && await this.email.restoreEmail(email)) return "rejected";

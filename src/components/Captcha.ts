@@ -1,6 +1,8 @@
 import type { Locator, Page } from "playwright-core";
+import { debug } from "../log.js";
 import type { Activity } from "../utils/activity.js";
 import { named } from "../utils/browserLog.js";
+import { ActionError } from "../utils/errors.js";
 import { TextBox } from "./fields/TextBox.js";
 import type { PortalForm } from "./PortalForm.js";
 import { FormValidationError } from "./ValidationMessages.js";
@@ -24,7 +26,6 @@ export class Captcha {
   readonly image: Locator;
   readonly prompt: Locator;
   private readonly answer: TextBox;
-  private readonly refreshButton: Locator;
 
   constructor(root: Locator | Page, private readonly activity: Activity, variant: "email" | "standard" = "standard") {
     const prompt = root.getByText(/enter security code/i);
@@ -42,10 +43,6 @@ export class Captcha {
     named(this.input, "input", "Captcha");
     this.answer = new TextBox(this.input, activity, { blur: false });
     named(this.image, "image", "Captcha");
-    const form = this.image.locator("xpath=ancestor::form[1]");
-    this.refreshButton = form.locator('a, button[type=button], [role=button]:not(button), span[onclick]')
-      .filter({ hasText: /^\s*refresh(?: captcha| security code)?\s*$/i, visible: true });
-    named(this.refreshButton, "refresh", "Captcha");
   }
 
   async focus() {
@@ -53,8 +50,10 @@ export class Captcha {
     await this.input.focus();
   }
 
-  fill(answer: string) {
-    return this.answer.fill(answer);
+  async fill(answer: string) {
+    if (!(await this.answer.fill(answer)).matches) {
+      throw new ActionError("The security code field did not retain the answer. Nothing was submitted. Check the existing RTI window.");
+    }
   }
 
   verify(answer: string) {
@@ -62,7 +61,7 @@ export class Captcha {
   }
 
   async clearAnswer() {
-    if (await this.input.isVisible() && !(await this.fill("")).matches) {
+    if (await this.input.isVisible() && !(await this.answer.fill("")).matches) {
       throw new FormValidationError([{ field: "CAPTCHA", message: "Clear the security code in the current window." }]);
     }
   }
@@ -78,14 +77,8 @@ export class Captcha {
   // Read the rendered image. Requesting its URL separately can change the server-side challenge.
   async screenshot() {
     await this.image.evaluate((img: HTMLImageElement) => img.decode());
-    return this.image.screenshot();
-  }
-
-  async refresh(previous: Buffer) {
-    const current = await this.screenshot();
-    if (!previous.equals(current) || !await this.refreshButton.isVisible()) return current;
-    await this.refreshButton.click();
-    await this.activity.ready(this.image);
-    return this.screenshot();
+    const bytes = await this.image.screenshot();
+    debug("captcha.image.captured", { sizeBytes: bytes.length });
+    return bytes;
   }
 }

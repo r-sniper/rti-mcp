@@ -33,21 +33,21 @@ export class PreviewPage {
       && this.context.activity.submissions === this.submissions;
   }
 
-  async challenge() {
-    if (!await this.captcha.isPresent()) return;
+  async hasCaptcha() {
+    if (!await this.captcha.isPresent()) return false;
     if (!await this.captcha.hasImageAndInput()) throw new ActionError("Complete the application security code in Chrome.");
-    return this.captcha.screenshot();
+    return true;
   }
 
-  async enterCaptcha(answer: string) {
-    return (await this.captcha.fill(answer)).matches;
+  async challenge() {
+    if (await this.hasCaptcha()) return this.captcha.screenshot();
   }
 
   hasMakePayment() {
     return this.makePayment.isVisible();
   }
 
-  async submitForPayment(approvedText: string, previous?: Buffer) {
+  async submitForPayment(approvedText: string) {
     const { activity } = this.context;
     if (!this.isCurrent()) throw new ActionError("The application page changed. Check the existing RTI window.");
     const requestVisible = await this.request.locator.isVisible();
@@ -59,11 +59,12 @@ export class PreviewPage {
       confirmation: requestVisible ? { url: this.url, message: "Are you sure you want to submit RTI Request?" } : undefined,
     });
     // An explicit rejection can reload the same application URL.
-    if (previous && outcome === "captcha" && this.context.page.url() === this.url
+    if (outcome === "captcha" && this.context.page.url() === this.url
       && await this.makePayment.isVisible() && await this.captcha.hasImageAndInput()
       && await this.request.locator.isVisible() && (await this.request.verify(approvedText)).matches) {
-      return this.captcha.refresh(previous);
+      return "rejected";
     }
     if (outcome !== "advanced") throw new ActionError("The application did not advance. Check the existing RTI window.");
+    return "advanced";
   }
 }

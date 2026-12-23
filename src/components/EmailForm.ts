@@ -48,15 +48,14 @@ export class EmailForm {
     checks.assertValid();
   }
 
-  async challenge(previous?: Buffer) {
+  async challenge() {
     await this.activity.ready(this.captcha.image);
-    return previous ? this.captcha.refresh(previous) : this.captcha.screenshot();
+    return this.captcha.screenshot();
   }
 
-  async requestOtp(email: string, challenge: Buffer, answer: string, destination: Locator) {
+  async requestOtp(email: string, answer: string, destination: Locator) {
     await this.verify(email);
-    if (!challenge.equals(await this.captcha.screenshot())) return "changed";
-    if (!(await this.captcha.fill(answer)).matches) return "changed";
+    await this.captcha.fill(answer);
     await this.verify(email);
     return performAction(this.submit, this.activity, destination, { captcha: true });
   }
