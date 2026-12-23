@@ -37,25 +37,26 @@ serveStdio(() => {
   server.registerTool("search_authority", {
     description: "Find a central public authority by name or keyword in the live RTI Online directory.",
     inputSchema: z.object({ query: z.string().trim().min(1) }),
-    annotations: { readOnlyHint: true },
+    // The query only filters one fixed authority catalog in memory.
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   }, ({ query }) => workflow.searchAuthority(query));
 
   server.registerTool("login", {
     description: "Start or continue verification using the same email. First get the undertaking, then send its accepted ID, then the CAPTCHA challengeId and answer. Use email alone to wait for verification. Also opens status, history and reconciliation.",
     inputSchema: loginInput,
-    annotations: { idempotentHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
   }, input => workflow.login(input));
 
   server.registerTool("draft_rti", {
     description: `New requires authorityId and text (up to ${draftLimit} characters, line breaks count twice). After login include name, gender, address, state and belowPovertyLine. Edit accepts only the fields to update. To submit separately use edit with approvedDraftId and the current CAPTCHA answer if shown.`,
     inputSchema: draftInput,
-    annotations: { destructiveHint: true, idempotentHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
   }, input => workflow.draft(input));
 
   server.registerTool("make_payment", {
     description: "On the verified RTI payment screen, ask the user's preference and open the selected SBI option. The user authorizes payment separately.",
     inputSchema: paymentInput,
-    annotations: { destructiveHint: true, idempotentHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: false },
   }, async (input, { mcpReq }) => {
     const payment = await workflow.pendingPayment(input.draftId);
     stage("checking the payment choice");
@@ -80,6 +81,7 @@ serveStdio(() => {
   server.registerTool("save_record", {
     description: "After the user finishes, save the RTI result as a local PDF and screenshot. Report visible registration numbers and status.",
     inputSchema: z.object({}),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: false },
   }, () => workflow.saveRecord());
 
   logCalls(server);
