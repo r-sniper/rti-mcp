@@ -12,11 +12,11 @@ Find the office holding the records with search_authority. Clarify ambiguous mat
 For a draft alone, use draft_rti in new mode with only authorityId and text before login. Show the exact request without starting verification.
 For filing, collect only missing details. Use the user's address and state. PIN code is optional. Keep IDs and counts internal.
 1. Call login with the email. Show the authority, exact text and returned four points together. Ask once for explicit approval of this request and all four points. Only then call login with the email and acceptedUndertakingId. Offer verification chrome for manual entry.
-Show every CAPTCHA to the user. Never solve it or suggest answers. Send the user's answer only for the latest image. For login use the email, challengeId and answer.
+For this approved request, solve each RTI CAPTCHA if permitted and clear. Return only the current image's answer through the indicated tool. If unavailable, declined or unclear, use the tool's manual fallback. Never assume the user sees a tool image. An emailed OTP is always private.
 Show the private link immediately. Only the user may open it. Call login with the same email to wait for verification. Never request OTPs, passwords or bank details in chat.
 2. When verified, call draft_rti in new mode with all application fields. Use edit with only the fields to change or re-enter. Confirm the changed fields without repeating an unchanged request. For validation errors ask only for the affected details. Never restart for an edit.
 A different email requires a new login and undertaking. A change to authority or text needs fresh approval of the exact request. Keep approval for applicant corrections. Never infer consent from a previous filing.
-For submission call draft_rti in edit mode with approvedDraftId and the current CAPTCHA answer if shown. Explain that the answer submits the request for payment. Use a fresh answer after every edit. If no CAPTCHA is shown, submit only with explicit filing authorization. Follow the BPL handoff when applicable.
+For the approved request call draft_rti in edit mode with approvedDraftId and the current CAPTCHA answer if required. Make Payment opens payment options. Only the user authorizes payment. Use a fresh answer after every edit. If no CAPTCHA is required, submit only with explicit filing authorization. Follow the BPL handoff when applicable.
 3. Only when draft_rti confirms the payment screen, call make_payment with just draftId. Let the user choose once. Use a single multiple-choice question if the client lacks a picker. Only show a QR returned by make_payment. Never authorize payment yourself.
 Wait for the user to finish in their bank app or Chrome, then call save_record on return to RTI Online.
 For errors and validation failures, report the last confirmed progress, failed step, observed problem, next action and log reference. Say when a retry stopped before changing any fields. Never infer why a field was blank or claim the portal rejected a value without explicit evidence.
@@ -42,7 +42,7 @@ serveStdio(() => {
   }, ({ query }) => workflow.searchAuthority(query));
 
   server.registerTool("login", {
-    description: "Start or continue verification using the same email. First get the undertaking, then send its accepted ID, then the CAPTCHA challengeId and answer. Use email alone to wait for verification. Also opens status, history and reconciliation.",
+    description: "Use the same email to get the undertaking, send its accepted ID, then answer each CAPTCHA with its own challengeId. Omit answer with a challengeId for manual help. Only the user enters the emailed OTP privately. Use email alone to wait. Also opens status, history and reconciliation.",
     inputSchema: loginInput,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true, idempotentHint: false },
   }, input => workflow.login(input));

@@ -50,7 +50,7 @@ export class EmailForm {
 
   async challenge() {
     await this.activity.ready(this.captcha.image);
-    return this.captcha.screenshot();
+    return this.captcha.screenshot("email");
   }
 
   async requestOtp(email: string, answer: string, destination: Locator) {

@@ -18,9 +18,9 @@ export const loginInput = z.strictObject({
   verification: z.enum(["chat", "chrome"]).default("chat").describe("For requests, verify privately from chat or manually in Chrome."),
   registration: required.optional().describe("Required for status only"),
   acceptedUndertakingId: z.uuid().optional().describe("Only after the user confirms all four points for this email."),
-  challengeId: z.uuid().optional(),
-  answer: z.string().trim().regex(/^[a-z0-9]{1,2}$/i).optional().describe("User's answer to the latest login CAPTCHA. Never an OTP."),
-}).refine(input => !!input.challengeId === !!input.answer, "Supply both challengeId and answer for a login CAPTCHA.");
+  challengeId: z.uuid().optional().describe("Latest email or OTP-screen CAPTCHA ID. Omit answer to show the user the challenge."),
+  answer: z.string().trim().regex(/^[a-z0-9]{1,6}$/i).optional().describe("Answer to the current CAPTCHA image only. Never the emailed OTP."),
+}).refine(input => !input.answer || !!input.challengeId, "Supply the challengeId with the CAPTCHA answer.");
 
 export type PortalInput = z.infer<typeof loginInput>;
 
@@ -42,7 +42,7 @@ export const draftInput = z.strictObject({
   text: required.regex(/^[a-zA-Z0-9 ,.\-_()/@:&?\\%\r\n]+$/, "Use the RTI portal's allowed characters only.").optional(),
   ...applicantDetails.partial().shape,
   approvedDraftId: z.uuid().optional().describe("Use in edit mode only after approval of this exact request. Omit all form fields."),
-  answer: z.string().trim().regex(/^[a-z0-9]{1,6}$/i).optional().describe("Only the user's answer to this draft's current CAPTCHA."),
+  answer: z.string().trim().regex(/^[a-z0-9]{1,6}$/i).optional().describe("Current application CAPTCHA answer. When a CAPTCHA is pending, omit answer to show it in Chrome."),
 }).refine(({ mode, approvedDraftId, answer, ...fields }) => {
   if (approvedDraftId) return mode === "edit" && !Object.keys(fields).length;
   return !answer && (mode === "edit" ? Object.keys(fields).length > 0 : !!fields.authorityId && !!fields.text);

@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { chatImage } from "../chat-image.js";
 import { FormValidationError, type FormChecks } from "../components/ValidationMessages.js";
 import type { Authority } from "../directory.js";
 import type { ApplicantChanges, Draft } from "../inputs.js";
-import { info, stage, step } from "../log.js";
+import { debug, info, stage, step } from "../log.js";
 import { PreviewPage } from "../pages/PreviewPage.js";
-import { reply, validation } from "../replies.js";
+import { captchaReply, reply, validation } from "../replies.js";
 import type { Session } from "../session.js";
 import { Payment } from "./Payment.js";
 
@@ -91,31 +90,44 @@ export class Filing {
       + "Ask only for the affected details. Use draft_rti in edit mode with just those fields, including the same values if the user asks to retry."), error.issues);
   }
 
-  private async showReview(notice: string, current?: () => Promise<boolean>) {
+  private async showReview(notice: string, current?: () => Promise<boolean>, retry?: "rejected") {
     const preview = new PreviewPage(this.session);
     const { authority, text, applicant } = this.draft;
-    const id = randomUUID();
-    const image = applicant.belowPovertyLine ? undefined : await step("capturing the application CAPTCHA", () => preview.challenge());
+    const challenge = applicant.belowPovertyLine ? undefined : await step("capturing the application CAPTCHA", () => preview.challenge());
+    const id = challenge?.id ?? randomUUID();
     this.current = current;
-    this.review = { id, preview, hasCaptcha: !!image };
+    this.review = { id, preview, hasCaptcha: !!challenge };
     const details = notice + authority.name + "\n\n" + text + "\n\n"
       + "Use the user's approval only for this exact authority and text. Call draft_rti in edit mode with internal approvedDraftId " + id;
-    if (image) {
-      return step("preparing the application CAPTCHA for chat", () => chatImage(this.session.page, image, "RTI application CAPTCHA", details
-        + " and the user's answer. Tell them answering submits the request for payment. Ask only for the current answer if already approved."));
+    if (challenge) {
+      if (retry) return this.showInChrome(preview, id, notice);
+      return captchaReply(challenge.image, details + " and answer. If permitted and clear, solve this application CAPTCHA for the approved request. "
+        + "Otherwise call draft_rti in edit mode with just approvedDraftId to show the CAPTCHA in Chrome. "
+        + "An answer opens payment options. The user authorizes payment separately.");
     }
     return reply(details + (applicant.belowPovertyLine ? " to continue with BPL evidence in Chrome." : " to submit the request for payment."));
+  }
+
+  private async showInChrome(preview: PreviewPage, id: string, notice = "") {
+    stage("showing the application CAPTCHA in Chrome");
+    if (!preview.isCurrent() || !await preview.hasCaptcha()) throw new Error(checkStatus);
+    debug("captcha.fallback", { step: "application", challengeId: id });
+    await this.session.showBrowser();
+    await preview.captcha.focus();
+    return reply(notice + "Ask the user to read the security image in the RTI Online Chrome window and reply with only its answer. "
+      + "Leave Make Payment to the tool. For the approved request call draft_rti in edit mode with answer and internal approvedDraftId " + id);
   }
 
   async submit(id: string, answer?: string) {
     stage("checking the approved draft and security code");
     const review = this.review;
-    if (!review || review.id !== id || review.hasCaptcha !== !!answer) {
+    if (!review || review.id !== id || (!review.hasCaptcha && answer)) {
       const next = review
         ? "The submission does not match the current preview. Use the latest draft ID and only the answer for its CAPTCHA, if shown."
         : "There is no active preview to submit. " + this.nextStep();
       throw new Error("This attempt stopped before changing any fields or submitting the application. " + next);
     }
+    if (review.hasCaptcha && !answer) return this.showInChrome(review.preview, id);
     // Only one call can use a review, even if another arrives during a browser action.
     let current = this.current;
     this.review = undefined;
@@ -151,11 +163,13 @@ export class Filing {
           if (current) await verify();
         }
         stage("submitting the application for payment");
+        if (answer) debug("captcha.submitting", { step: "application", challengeId: id, source: "client", answer });
         const result = await preview.submitForPayment(this.draft.text);
+        if (answer) debug("captcha.result", { step: "application", challengeId: id, outcome: result });
         if (result === "rejected") {
           info("captcha.retry", { step: "application", reason: result });
           const message = "RTI Online rejected the security code.";
-          const retry = await this.showReview(message + " ", application.form.checkpoint(this.draft, email).reviewed);
+          const retry = await this.showReview(message + " ", application.form.checkpoint(this.draft, email).reviewed, result);
           return validation(retry, [{ field: "CAPTCHA", message }]);
         }
       }

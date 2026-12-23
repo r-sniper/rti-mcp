@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -10,7 +10,7 @@ export const debugEnabled = process.env.RTI_MCP_LOG_LEVEL === "debug" || process
 type Fields = Record<string, string | number | boolean | undefined | { field: string; message: string }[]>;
 const calls = new AsyncLocalStorage<{ ref: string; tool: string; stage: string }>();
 
-// Verbatim portal messages belong in local debug events only. Keep tool inputs out of both levels.
+// Verification values and portal text belong only in explicit local debug events.
 function write(level: "info" | "debug", event: string, fields?: Fields) {
   const time = new Date().toISOString();
   const entry = { time, level, pid: process.pid, ...calls.getStore(), event, ...fields };
@@ -29,6 +29,19 @@ export function info(event: string, fields?: Fields) {
 
 export function debug(event: string, fields?: Fields) {
   if (debugEnabled) write("debug", event, fields);
+}
+
+export function debugCaptchaImage(step: "email" | "otp" | "application", challengeId: string, image: Buffer) {
+  if (!debugEnabled) return;
+  const folder = join(directory, "captchas");
+  const imagePath = join(folder, step + "-" + challengeId + ".png");
+  try {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    writeFileSync(imagePath, image, { mode: 0o600 });
+    debug("captcha.image.captured", { step, challengeId, imagePath, sizeBytes: image.length });
+  } catch (error) {
+    debug("captcha.image.save_failed", { step, challengeId, imagePath, ...errorDetails(error) });
+  }
 }
 
 // Playwright call logs can echo typed values and the markup of matched inputs.
@@ -80,7 +93,12 @@ export function logCalls(server: McpServer) {
     const call = { ref: `RTI-${process.pid}-${++sequence}`, tool, stage: "checking tool inputs" };
     return calls.run(call, async () => {
       const start = Date.now();
-      debug("tool.started");
+      const args = request.params?.arguments as { challengeId?: string; approvedDraftId?: string; answer?: string } | undefined;
+      debug("tool.started", tool === "login" || tool === "draft_rti" ? {
+        challengeId: args?.challengeId,
+        approvedDraftId: args?.approvedDraftId,
+        answer: args?.answer,
+      } : undefined);
       let event = "tool.failed";
       try {
         const result = await next(request, context) as CallToolResult;
