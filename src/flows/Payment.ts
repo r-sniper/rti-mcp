@@ -6,24 +6,36 @@ import { PaymentPage } from "../pages/PaymentPage.js";
 import { SbiGatewayPage } from "../pages/SbiGatewayPage.js";
 import { reply } from "../replies.js";
 import type { Session } from "../session.js";
-import { isTimeout } from "../utils/errors.js";
+import { ActionError, isTimeout } from "../utils/errors.js";
 
 const paymentNotice = " Authorize payment yourself. Do not pay twice. Keep bank details and codes out of chat.";
+const checkStatus = "Use the existing Chrome window. If the outcome is unclear, check RTI history or reconciliation. Do not restart payment.";
+const progress = {
+  opening: "RTI Online showed the ₹10 fee. The SBI gateway has not been confirmed.",
+  gateway: "The SBI gateway opened. The selected payment method has not been confirmed.",
+  method: "The selected payment method opened.",
+  manual: "You chose to pay in Chrome.",
+};
 
-function paymentError(instruction: string) {
-  return { ...reply(instruction + paymentNotice), isError: true };
+function paymentError(problem: string) {
+  return { ...reply(problem + " " + checkStatus), isError: true };
 }
 
 export class Payment {
   private readonly payment: PaymentPage;
-  private started = false;
+  private attempt?: keyof typeof progress;
 
   constructor(private readonly session: Session, readonly draftId: string) {
     this.payment = new PaymentPage(session);
   }
 
+  private checkNotStarted() {
+    if (this.attempt) throw new Error(progress[this.attempt] + " No new payment was started. " + checkStatus);
+  }
+
   async checkScreen() {
-    if (this.started || !await this.payment.ready()) {
+    this.checkNotStarted();
+    if (!await this.payment.ready()) {
       throw new Error("Could not confirm the current ₹10 payment screen. Check the existing request and payment status before continuing. Do not pay twice.");
     }
   }
@@ -36,20 +48,25 @@ export class Payment {
 
   async open(choice: PaymentMethod): Promise<CallToolResult> {
     stage("checking for a previous payment attempt");
-    // Reserve the handoff before any browser work, including manual payment.
-    if (this.started) throw new Error("Payment was already attempted. Check its status before continuing.");
-    this.started = true;
-    if (choice === manual) return this.handoff("Choose the method in the current Chrome window.");
+    // Reserve this draft before the first await. Never release it on a timeout or error.
+    this.checkNotStarted();
+    if (choice === manual) {
+      this.attempt = "manual";
+      return this.handoff("Choose the method in the current Chrome window.");
+    }
+    this.attempt = "opening";
     try {
       stage("opening the payment gateway");
-      if (!await this.payment.openGateway()) return paymentError("Check the payment screen and fee in Chrome.");
+      if (!await this.payment.openGateway()) return paymentError("Could not verify the ₹10 payment screen or SBI redirect.");
+      this.attempt = "gateway";
       stage("checking the selected payment method on the gateway");
       const gateway = new SbiGatewayPage(this.session);
-      if (!await gateway.ready(choice)) return paymentError("Check the payment gateway in Chrome.");
+      if (!await gateway.ready(choice)) return paymentError(progress.gateway);
       if (choice === "UPI QR") {
         stage("checking the payment QR");
         const qr = await gateway.openUpi();
-        if (!qr) return paymentError("UPI opened. Check the QR and fee directly on the gateway in Chrome.");
+        this.attempt = "method";
+        if (!qr) return paymentError("UPI opened. Verify the QR and fee directly on SBI.");
         stage("preparing the payment QR for chat");
         return chatImage(this.session.page, qr.bytes, "SBI UPI QR for this RTI",
           "RTI application fee ₹10. Gateway UPI ID " + qr.payee +
@@ -57,10 +74,11 @@ export class Payment {
       }
       stage("opening the selected payment method");
       await gateway.openBankOrCard(choice);
+      this.attempt = "method";
       return this.handoff(choice + " opened in Chrome.");
     } catch (error) {
-      if (!isTimeout(error)) throw error;
-      return paymentError("The next payment screen could not be verified. Check the existing Chrome window without restarting the payment.");
+      if (!isTimeout(error) && !(error instanceof ActionError)) throw error;
+      return paymentError(progress[this.attempt]);
     }
   }
 }
