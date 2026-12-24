@@ -29,6 +29,10 @@ export class Payment {
     this.payment = new PaymentPage(session);
   }
 
+  get lastStep() {
+    return this.attempt ? progress[this.attempt] + " " + checkStatus : "The ₹10 payment screen was confirmed. The tool has not started a payment.";
+  }
+
   private checkNotStarted() {
     if (this.attempt) throw new Error(progress[this.attempt] + " No new payment was started. " + checkStatus);
   }

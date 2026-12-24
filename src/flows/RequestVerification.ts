@@ -13,6 +13,7 @@ type Challenge = CaptchaChallenge & { currentOtp?: () => Promise<boolean> };
 export class RequestVerification {
   private challenge?: Challenge;
   private link?: Awaited<ReturnType<typeof privateOtpLink>>;
+  private waiting?: Promise<CallToolResult | undefined>;
   private manual = false;
   private restart = false;
 
@@ -31,10 +32,17 @@ export class RequestVerification {
       throw new Error("The answer was not sent. Use only the latest login CAPTCHA.");
     }
     if (this.restart) {
-      // Only an explicit rejection can restart verification for the same approved email.
+      if (!await verification.canRestart()) return this.problem({
+        reason: "page_changed", nextAction: "check_portal",
+        message: "The verification page has changed. Check the existing RTI Online window. Verification was not restarted.",
+      });
       await openEmailVerification(this.session);
       this.restart = false;
-    } else if (this.link || this.manual) return this.wait();
+    } else if (this.link || this.manual) {
+      // Overlapping progress checks share one result and consume the update once.
+      stage("verifying the email");
+      return this.waiting ??= this.wait().finally(() => { this.waiting = undefined; });
+    }
 
     if (this.challenge && !input.challengeId && input.verification !== "chrome") return this.present(this.challenge);
     if (this.challenge?.currentOtp) {
@@ -115,7 +123,6 @@ export class RequestVerification {
   }
 
   private async wait() {
-    stage("verifying the email");
     const link = this.link;
     const signal = link?.signal;
     try {
@@ -128,14 +135,14 @@ export class RequestVerification {
       if (!link || !signal?.aborted) throw error;
       return this.problem(link.takeUpdate());
     }
-    // The private tab owns its retries. The previous error can still be visible
-    // in Chrome until the user submits the correction.
-    if (!link?.active) {
-      const rejection = await this.session.verification.checkPending();
-      if (rejection) return this.problem({
-        ...rejection, nextAction: rejection.retry ? "retry_chrome" : "restart_verification",
-      });
-    }
+    if (link?.active && !await link.canSubmit()) return this.problem({
+      reason: "page_changed", nextAction: "check_portal",
+      message: "The private form can no longer submit to the current verification page. Check the RTI Online window.",
+    });
+    const rejection = await this.session.verification.checkPending();
+    if (rejection) return this.problem({
+      ...rejection, nextAction: rejection.recovery === "retry" ? "retry_chrome" : rejection.recovery,
+    });
     info("verification.pending");
     return this.pending();
   }

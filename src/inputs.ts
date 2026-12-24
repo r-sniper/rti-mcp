@@ -33,7 +33,7 @@ const loginFields = z.strictObject({
     .describe("Request verification via a private OTP link with CAPTCHA assistance, or direct entry in Chrome. Lookups use Chrome."),
   registration: required.optional().describe("RTI registration number. Required for status and excluded from other actions."),
   acceptedUndertakingId: z.uuid().optional().describe("ID returned with the undertaking for this email. Valid after the user accepts all four points and the exact request."),
-  challengeId: z.uuid().optional().describe("Current login CAPTCHA ID. Without an answer, opens manual entry in Chrome or the private tab."),
+  challengeId: z.uuid().optional().describe("Current login CAPTCHA ID. Omitting answer displays the email challenge in Chrome or includes the OTP-screen challenge in the private form."),
   answer: captchaAnswer.describe("Answer for this challengeId. The email screen accepts up to two characters. The emailed OTP stays private."),
 });
 
@@ -72,14 +72,9 @@ const draftFields = z.strictObject({
   answer: captchaAnswer.describe("Application CAPTCHA for this approvedDraftId. Omitting a required answer shows the image in Chrome."),
 });
 
-export const draftInput = withConditions(draftFields, {
+const draftConditions = {
   if: { properties: { mode: { const: "new" } } },
-  then: {
-    required: ["authorityId", "text"],
-    // A local preview has no applicant fields. A filing includes the full applicant.
-    if: { anyOf: Object.keys(applicantDetails.shape).map(field => ({ required: [field] })) },
-    then: { required: applicantDetails.toJSONSchema({ io: "input" }).required },
-  },
+  then: { required: ["authorityId", "text"] },
   else: { title: "Edit at least one field or submit a review", minProperties: 2 },
   dependentRequired: { answer: ["approvedDraftId"] },
   dependentSchemas: {
@@ -87,6 +82,17 @@ export const draftInput = withConditions(draftFields, {
       properties: { mode: { const: "edit" } },
       propertyNames: { enum: ["mode", "approvedDraftId", "answer"] },
     },
+  },
+};
+
+// Advertise the full filing requirements. RtiWorkflow reports missing applicant
+// fields together as a correctable validation failure in the verified session.
+export const draftInput = withConditions(draftFields, draftConditions).meta({
+  ...draftConditions,
+  then: {
+    ...draftConditions.then,
+    if: { anyOf: Object.keys(applicantDetails.shape).map(field => ({ required: [field] })) },
+    then: { required: applicantDetails.toJSONSchema({ io: "input" }).required },
   },
 });
 

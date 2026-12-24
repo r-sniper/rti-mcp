@@ -46,6 +46,9 @@ export async function privateOtpLink({ page, verification, activity }: Session, 
   let path = "/" + randomUUID();
   let verificationUrl = page.url();
   const { otp } = verification;
+  async function canSubmit() {
+    return await verification.isCurrentOtp(verificationUrl) && (!challenge || await otp.captcha.hasImageAndInput());
+  }
   let notice: string | undefined;
   let update = new AbortController();
   let expired = false;
@@ -130,7 +133,7 @@ export async function privateOtpLink({ page, verification, activity }: Session, 
       const answer = challenge?.answer ?? fields.get("captcha")?.trim();
       const challengeId = challenge?.id;
       debug("verification.otp.received", { challengeId, otp: code });
-      if (!await verification.isCurrentOtp(verificationUrl)) {
+      if (!await canSubmit()) {
         return res.end(fail("page_changed", "The RTI verification page changed. Nothing was sent."));
       }
       if (!code || (challenge && !answer)) return retry(res);
@@ -151,8 +154,8 @@ export async function privateOtpLink({ page, verification, activity }: Session, 
         return res.end(fail("unexpected_page", "The verification screen changed, but the RTI application form did not appear. Verification could not be confirmed."));
       }
       if (typeof outcome !== "string") {
-        if (!outcome.retry) {
-          return res.end(fail(outcome.reason, outcome.message + " This link has closed.", "restart_verification"));
+        if (outcome.recovery !== "retry") {
+          return res.end(fail(outcome.reason, outcome.message + " This link has closed.", outcome.recovery));
         }
         challenge = await otp.challenge();
         if (challenge) debug("captcha.fallback", { step: "otp", challengeId: challenge.id });
@@ -173,7 +176,7 @@ export async function privateOtpLink({ page, verification, activity }: Session, 
     }
   });
   return {
-    url: origin + path, close,
+    url: origin + path, close, canSubmit,
     get active() { return server.listening || submitting; },
     get signal() { return update.signal; },
     takeUpdate(): VerificationUpdate {

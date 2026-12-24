@@ -10,7 +10,7 @@ This local server helps Indian citizens draft, file and track one central govern
 | `make_payment` | Offers payment methods and opens the selected option. You authorize the payment yourself. |
 | `save_record` | Saves the visible filing or lookup result locally and returns registration numbers, status rows and the folder path. |
 
-The [tool definitions](src/tools.ts) describe the workflow and results. The [input schemas](src/inputs.ts) publish the field dependencies for `login` and `draft_rti` through `tools/list`. The server enforces those same conditions and checks live requirements such as which CAPTCHA is active.
+The [tool definitions](src/tools.ts) describe the workflow and results. The [input schemas](src/inputs.ts) publish the field dependencies for `login` and `draft_rti` through `tools/list`. If a partial application reaches the server after verification, the workflow returns the missing fields together as `validation_failed` before filling the form.
 
 ## Install rti-mcp
 
@@ -72,7 +72,7 @@ With chat verification, Chrome starts minimized. You can restore the window at a
 
 After you approve CAPTCHA assistance, the server sends the client a cropped image at email entry, on the OTP screen if a CAPTCHA appears, and on the application form. If the client can't answer or the portal rejects the answer, use the image in the RTI Online Chrome window for email entry and the application, or on the private verification page for the OTP step. Enter the emailed OTP only on the private page or RTI Online. You can also choose **Chrome** verification at the start.
 
-RTI Online checks the OTP. Keep the private tab open for the result. If the portal rejects the details and still allows corrections, use the updated form in that tab. If the OTP has expired or the rejection page has no editable form, the next `login` with the same email restarts email verification in the existing session. Your approval still applies to the unchanged request. An unrecognized response stops the flow without resubmitting.
+RTI Online checks the OTP. Keep the private tab open for the result. If a correction is possible, use the updated form in that tab. A CAPTCHA retry requires a replacement image and answer field. After an expired OTP or terminal rejection, the next `login` with the same email can restart verification only while that rejection is still current. Your approval still applies to the unchanged request. An unrecognized response stops the flow without resubmitting.
 
 ## Diagnose a browser failure
 

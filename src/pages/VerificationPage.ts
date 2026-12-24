@@ -22,6 +22,7 @@ export class VerificationPage {
 
   private readonly context: PortalContext;
   private readonly notices;
+  private lastNotice?: { reason: Rejection; url: string; submissions: number };
 
   constructor(context: PortalContext) {
     this.context = pageContext(context, "VerificationPage");
@@ -38,7 +39,10 @@ export class VerificationPage {
       invalid_details: notice(/^invalid\s+details[.!\s]*$/i),
       invalid_otp: notice(/\b(?:(?:invalid|incorrect|wrong)\s+OTP|OTP\s+(?:(?:is|was)\s+)?(?:invalid|incorrect|wrong|does not match))\b/i),
       expired_otp: notice(/\b(?:expired\s+OTP|OTP\s+(?:(?:has|is)\s+)?expired)\b/i),
+      invalid_captcha: Captcha.error(page),
     };
+    // A new document can legitimately report the same error as the previous one.
+    page.on("load", () => { this.lastNotice = undefined; });
   }
 
   static isRequestUrl(url: URL) {
@@ -76,22 +80,35 @@ export class VerificationPage {
     return this.context.page.url() === url && this.otp.code.isVisible();
   }
 
-  private async rejection(reason: Rejection) {
-    const retry = reason !== "expired_otp" && await this.otp.code.isVisible();
-    return { reason, message: messages[reason], retry };
+  private async visibleNotice() {
+    const { page, activity } = this.context;
+    if (!onPortal(page)) return;
+    for (const reason of Object.keys(this.notices) as Rejection[]) {
+      if (await this.notices[reason].isVisible()) return { reason, url: page.url(), submissions: activity.submissions };
+    }
   }
 
-  private async readRejection() {
-    const { page } = this.context;
-    if (!onPortal(page)) return;
-    const notices = { ...this.notices, invalid_captcha: Captcha.error(page) };
-    for (const reason of Object.keys(notices) as Rejection[]) {
-      const notice = notices[reason];
-      if (await notice.isVisible()) {
-        await debugValidation(notice);
-        return this.rejection(reason);
+  async canRestart() {
+    const { page, activity } = this.context;
+    const rejected = this.lastNotice;
+    return !!rejected && await this.notices[rejected.reason].isVisible()
+      && (rejected.reason === "expired_otp" || !await this.otp.code.isVisible())
+      && page.url() === rejected.url && activity.submissions === rejected.submissions;
+  }
+
+  private async rejection(reason: Rejection, manual = false) {
+    const { page, activity } = this.context;
+    this.lastNotice = { reason, url: page.url(), submissions: activity.submissions };
+    await debugValidation(this.notices[reason]);
+    const message = messages[reason];
+    if (reason === "invalid_captcha") {
+      if (await this.otp.captcha.hasImageAndInput() || (manual && await this.email.captcha.hasImageAndInput())) {
+        return { reason, message, recovery: "retry" } as const;
       }
+      return { reason, message: message + " No replacement challenge is available. Check the RTI Online window.", recovery: "check_portal" } as const;
     }
+    const retry = reason !== "expired_otp" && await this.otp.code.isVisible();
+    return { reason, message, recovery: retry ? "retry" : "restart_verification" } as const;
   }
 
   async verifyOtp(code: string, answer?: string) {
@@ -99,6 +116,7 @@ export class VerificationPage {
     const application = ApplicationPage.requestField(page);
     const { invalid_details, invalid_otp, expired_otp } = this.notices;
     const validation = invalid_details.or(invalid_otp).or(expired_otp);
+    this.lastNotice = await this.visibleNotice();
     const { submissions } = activity;
     let outcome;
     try {
@@ -108,8 +126,11 @@ export class VerificationPage {
       // submitted attempt so an old notice cannot explain a failed field edit.
       if (activity.submissions !== submissions && (error instanceof PortalHttpError || error instanceof ActionError)) {
         if (onPortal(page) && await application.isVisible()) return "verified";
-        const rejection = await this.readRejection();
-        if (rejection) return rejection;
+        const notice = await this.visibleNotice();
+        if (notice) {
+          if (notice.reason === this.lastNotice?.reason) return "incomplete";
+          return this.rejection(notice.reason);
+        }
       }
       if (error instanceof FormValidationError && activity.submissions === submissions
         && error.issues.every(({ field }) => /^(?:otp|one[- ]time (?:code|password)|captcha|security code)$/i.test(field))) return "needsInput";
@@ -128,14 +149,11 @@ export class VerificationPage {
       if (error instanceof PortalHttpError) return error;
       throw error;
     });
-    const rejection = await this.readRejection();
-    if (rejection?.reason === "invalid_captcha" && await this.email.captcha.input.isVisible()) {
-      return { ...rejection, retry: true };
-    }
-    if (rejection) return rejection;
+    const notice = await this.visibleNotice();
+    if (notice && notice.reason !== this.lastNotice?.reason) return this.rejection(notice.reason, true);
     if (failure) throw failure;
     const errorNotice = page.locator('[role="alert"]:visible, .error:visible, .validation-error:visible').filter({ hasText: /invalid|incorrect|expired|failed/i });
-    if (await named(errorNotice, "verificationError").count()) {
+    if (!notice && await named(errorNotice, "verificationError").count()) {
       await debugValidation(errorNotice);
       throw new Error("RTI Online displayed a verification error. Check the existing window before retrying.");
     }

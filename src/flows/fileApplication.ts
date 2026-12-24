@@ -26,7 +26,7 @@ export class Filing {
   private applicationState() {
     if (this.current) return "The current application is editable.";
     if (this.review) return "The latest preview is open and the application is no longer editable.";
-    return "The application is no longer editable. Submission status requires confirmation.";
+    return this.payment?.lastStep ?? checkStatus;
   }
 
   async fill() {
