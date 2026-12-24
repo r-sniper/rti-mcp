@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
-import { tools } from "./tools.js";
 
 const directory = join(homedir(), ".rti-mcp", "logs");
 export const debugEnabled = process.env.RTI_MCP_LOG_LEVEL === "debug" || process.argv.includes("--debug");
@@ -86,11 +85,11 @@ export async function step<T>(name: string, run: () => Promise<T>) {
 
 export function logCalls(server: McpServer) {
   info("server.started", { debug: debugEnabled });
-  const toolNames = new Set(Object.keys(tools));
+  const tools = new Set(["search_authority", "login", "draft_rti", "make_payment", "save_record"]);
   let sequence = 0;
   server.server.use("tools/call", (request, context, next) => {
     const name = request.params?.name;
-    const tool = typeof name === "string" && toolNames.has(name) ? name : "unknown";
+    const tool = typeof name === "string" && tools.has(name) ? name : "unknown";
     const call = { ref: `RTI-${process.pid}-${++sequence}`, tool, stage: "checking tool inputs" };
     return calls.run(call, async () => {
       const start = Date.now();

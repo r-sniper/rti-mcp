@@ -8,7 +8,7 @@ import { ActionError, PortalHttpError } from "../utils/errors.js";
 import { ApplicationPage } from "./ApplicationPage.js";
 
 const messages = {
-  invalid_details: 'RTI Online rejected the email verification details ("Invalid Details").',
+  invalid_details: 'RTI Online rejected email verification ("Invalid Details"). The portal did not identify which field failed.',
   invalid_otp: "RTI Online rejected the email OTP.",
   expired_otp: "RTI Online says the email OTP has expired.",
   invalid_captcha: "RTI Online rejected the security code.",

@@ -155,7 +155,7 @@ export async function privateOtpLink({ page, verification, activity }: Session, 
       }
       if (typeof outcome !== "string") {
         if (outcome.recovery !== "retry") {
-          return res.end(fail(outcome.reason, outcome.message + " This link has closed.", outcome.recovery));
+          return res.end(fail(outcome.reason, outcome.message, outcome.recovery));
         }
         challenge = await otp.challenge();
         if (challenge) debug("captcha.fallback", { step: "otp", challengeId: challenge.id });

@@ -17,8 +17,5 @@ export async function saveRecord(session: Session) {
   await receipt.save(join(folder, name));
   if (action === "request" && numbers.length) await step("downloading the RTI receipt", () => receipt.download(saveDownload));
   const message = [result, ...status, caution, "Saved PNG and PDF in " + folder].filter(Boolean).join("\n");
-  return {
-    message, complete: action !== "request" || numbers.length > 0,
-    record: { registrationNumbers: numbers, portalStatus: status, folder },
-  };
+  return { message, complete: action !== "request" || numbers.length > 0 };
 }

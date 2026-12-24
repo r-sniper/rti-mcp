@@ -6,7 +6,7 @@ import { startSession, type Session } from "../session.js";
 
 export function undertaking(email: string) {
   return [
-    "RTI undertaking and permissions for this request",
+    "Please confirm all four points for this RTI.",
     "1. I am an Indian citizen requesting records from a Central Government authority.",
     "2. I have read and understood the [RTI Online guidelines](" + GuidelinesPage.url + ").",
     "3. I authorize my assistant to answer RTI CAPTCHAs for this request. I will enter the email OTP and authorize any payment myself, or provide my BPL certificate.",
