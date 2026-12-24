@@ -2,6 +2,7 @@ import { EventEmitter, once } from "node:events";
 import type { Locator, Page, Request } from "playwright-core";
 import { network } from "../log.js";
 import { browserAction, targetOf } from "./browserLog.js";
+import { PortalHttpError } from "./errors.js";
 
 export const origin = "https://rtionline.gov.in";
 export const sbiOrigins = new Set(["https://merchant.sbi.bank.in", "https://merchant.onlinesbi.sbi"]);
@@ -62,7 +63,7 @@ export class PortalActivity implements Activity {
       trace(request, "request.finished");
       const status = request.existingResponse()?.status();
       if (request.resourceType() === "document" && status && status >= 400 && request.frame() === page.mainFrame()) {
-        this.failure = new Error(`The portal returned HTTP ${status}. Check Chrome before continuing.`);
+        this.failure = new PortalHttpError(status);
       }
       if (["xhr", "fetch"].includes(request.resourceType()) && (request.failure() || (status && status >= 400))) {
         this.failure = new Error("RTI Online could not load the requested data. Check Chrome before continuing.");

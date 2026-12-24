@@ -2,7 +2,7 @@ import type { PortalInput } from "../inputs.js";
 import { stage } from "../log.js";
 import { GuidelinesPage } from "../pages/GuidelinesPage.js";
 import { HomePage } from "../pages/HomePage.js";
-import { startSession } from "../session.js";
+import { startSession, type Session } from "../session.js";
 
 export function undertaking(email: string) {
   return [
@@ -14,14 +14,18 @@ export function undertaking(email: string) {
   ].join("\n");
 }
 
+export async function openEmailVerification(session: Session) {
+  stage("accepting the RTI undertaking");
+  await new GuidelinesPage(session).acceptUndertaking();
+}
+
 export async function openPortal(input: PortalInput) {
   const { action } = input;
 
   stage("opening Chrome");
   const session = await startSession(input);
   if (action === "request") {
-    stage("accepting the RTI undertaking");
-    await new GuidelinesPage(session).acceptUndertaking();
+    await openEmailVerification(session);
   } else {
     stage("opening the requested RTI lookup");
     await new HomePage(session).openLookup(action);

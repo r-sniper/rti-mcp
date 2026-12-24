@@ -40,11 +40,11 @@ export class OtpForm {
     checks.assertValid();
   }
 
-  async submitCode(code: string, answer: string | undefined, destination: Locator) {
+  async submitCode(code: string, answer: string | undefined, destination: Locator, validation: Locator) {
     const checks = new FormChecks();
     checks.add("OTP", await this.otp.fill(code));
     if (answer) await this.captcha.fill(answer);
     await this.verify(code, answer, checks);
-    return performAction(this.submit, this.activity, destination, { captcha: true });
+    return performAction(this.submit, this.activity, destination, { captcha: true, validation });
   }
 }

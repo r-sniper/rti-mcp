@@ -19,8 +19,17 @@ export const loginInput = z.strictObject({
   registration: required.optional().describe("Required for status only"),
   acceptedUndertakingId: z.uuid().optional().describe("Only after the user confirms all four points for this email."),
   challengeId: z.uuid().optional().describe("Latest email or OTP-screen CAPTCHA ID. Omit answer to show the user the challenge."),
-  answer: z.string().trim().regex(/^[a-z0-9]{1,6}$/i).optional().describe("Answer to the current CAPTCHA image only. Never the emailed OTP."),
-}).refine(input => !input.answer || !!input.challengeId, "Supply the challengeId with the CAPTCHA answer.");
+  answer: z.string().trim().regex(/^[a-zA-Z0-9]{1,6}$/).optional().describe("Answer to the current CAPTCHA image only. Never the emailed OTP."),
+}).refine(input => !input.answer || !!input.challengeId, "Supply the challengeId with the CAPTCHA answer.").meta({
+  if: { required: ["action"], properties: { action: { const: "status" } } },
+  then: { required: ["registration"] },
+  else: { properties: { registration: false } },
+  dependentRequired: { answer: ["challengeId"] },
+  dependentSchemas: {
+    acceptedUndertakingId: { properties: { action: { const: "request" }, challengeId: false } },
+    challengeId: { properties: { action: { const: "request" } } },
+  },
+});
 
 export type PortalInput = z.infer<typeof loginInput>;
 
@@ -42,11 +51,27 @@ export const draftInput = z.strictObject({
   text: required.regex(/^[a-zA-Z0-9 ,.\-_()/@:&?\\%\r\n]+$/, "Use the RTI portal's allowed characters only.").optional(),
   ...applicantDetails.partial().shape,
   approvedDraftId: z.uuid().optional().describe("Use in edit mode only after approval of this exact request. Omit all form fields."),
-  answer: z.string().trim().regex(/^[a-z0-9]{1,6}$/i).optional().describe("Current application CAPTCHA answer. When a CAPTCHA is pending, omit answer to show it in Chrome."),
+  answer: z.string().trim().regex(/^[a-zA-Z0-9]{1,6}$/).optional().describe("Current application CAPTCHA answer. When a CAPTCHA is pending, omit answer to show it in Chrome."),
 }).refine(({ mode, approvedDraftId, answer, ...fields }) => {
   if (approvedDraftId) return mode === "edit" && !Object.keys(fields).length;
   return !answer && (mode === "edit" ? Object.keys(fields).length > 0 : !!fields.authorityId && !!fields.text);
-}, "New requires authorityId and text. Submit separately with edit, approvedDraftId and the current CAPTCHA answer if shown.");
+}, "New requires authorityId and text. Submit separately with edit, approvedDraftId and the current CAPTCHA answer if shown.").meta({
+  if: { properties: { mode: { const: "new" } } },
+  then: {
+    required: ["authorityId", "text"],
+    // A preview has no applicant. The workflow reports missing filing fields together.
+    if: { anyOf: Object.keys(applicantDetails.shape).map(field => ({ required: [field] })) },
+    then: { required: applicantDetails.toJSONSchema({ io: "input" }).required },
+  },
+  else: { title: "Edit at least one field or submit a review", minProperties: 2 },
+  dependentRequired: { answer: ["approvedDraftId"] },
+  dependentSchemas: {
+    approvedDraftId: {
+      properties: { mode: { const: "edit" } },
+      propertyNames: { enum: ["mode", "approvedDraftId", "answer"] },
+    },
+  },
+});
 
 export type DraftInput = z.infer<typeof draftInput>;
 

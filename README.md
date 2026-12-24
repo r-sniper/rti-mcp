@@ -89,6 +89,7 @@ Use `ref` to follow one tool call and `challengeId` to follow a challenge across
 | `verification.otp.received` | The private form received the RTI email OTP. |
 | `captcha.submitting` | Compare the answer used for this attempt with the image. The source is `client` for MCP input, including answers relayed from chat, or `private_form` for direct entry. |
 | `captcha.result` | Check the outcome alongside `form.validation_message`, `captcha.retry` or `verification.succeeded`. |
+| `verification.outcome` | The verification problem and available recovery. “Invalid Details” does not identify which field failed. |
 
 The OTP screen's CAPTCHA answer can arrive minutes before the private form submits both values. Use the timestamps to distinguish receipt from submission. An image shows what the server captured at that moment. The portal can change the image later. Direct entry in the portal's Chrome window bypasses the private form.
 
