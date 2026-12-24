@@ -10,7 +10,7 @@ This local server helps Indian citizens draft, file and track one central govern
 | `make_payment` | Offers payment methods and opens the selected option. You authorize the payment yourself. |
 | `save_record` | Saves the visible filing or lookup result locally and returns registration numbers, status rows and the folder path. |
 
-The [tool definitions](src/tools.ts) describe the workflow and results. The [input schemas](src/inputs.ts) describe the fields for each stage.
+The [tool definitions](src/tools.ts) describe the workflow and results. The [input schemas](src/inputs.ts) publish the field dependencies for `login` and `draft_rti` through `tools/list`. The server enforces those same conditions and checks live requirements such as which CAPTCHA is active.
 
 ## Install rti-mcp
 
