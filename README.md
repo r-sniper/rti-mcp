@@ -1,4 +1,18 @@
-# Install rti-mcp
+# RTI Online MCP server
+
+This local server helps Indian citizens draft, file and track one central government RTI request at a time. It uses Chrome on your computer. State authorities are outside its scope.
+
+| Tool | What it does |
+| --- | --- |
+| `search_authority` | Finds central public authorities and their ministries in the RTI Online directory. |
+| `login` | Handles the undertaking and email verification for a filing, or opens a status, history or payment reconciliation lookup. |
+| `draft_rti` | Previews a draft before login. After verification it fills and edits the form, then submits the approved review for payment or opens Chrome for BPL evidence. |
+| `make_payment` | Offers payment methods and opens the selected option. You authorize the payment yourself. |
+| `save_record` | Saves the visible filing or lookup result locally and returns registration numbers, status rows and the folder path. |
+
+The [tool definitions](src/tools.ts) describe the workflow and results. The [input schemas](src/inputs.ts) describe the fields for each stage.
+
+## Install rti-mcp
 
 Install [Node.js 24 or newer](https://nodejs.org/), [Git](https://git-scm.com/downloads) and [Google Chrome](https://www.google.com/chrome/) on the computer where your agent runs.
 
@@ -58,6 +72,8 @@ With chat verification, Chrome starts minimized. You can restore the window at a
 
 After you approve CAPTCHA assistance, the server sends the client a cropped image at email entry, on the OTP screen if a CAPTCHA appears, and on the application form. If the client can't answer or the portal rejects the answer, use the image in the RTI Online Chrome window for email entry and the application, or on the private verification page for the OTP step. Enter the emailed OTP only on the private page or RTI Online. You can also choose **Chrome** verification at the start.
 
+RTI Online checks the OTP. Keep the private tab open for the result. If the portal rejects the details and still allows corrections, use the updated form in that tab. If the OTP has expired or the rejection page has no editable form, the next `login` with the same email restarts email verification in the existing session. Your approval still applies to the unchanged request. An unrecognized response stops the flow without resubmitting.
+
 ## Diagnose a browser failure
 
 Add `--debug` after the path to `dist/index.js` in your MCP client configuration, or set `RTI_MCP_LOG_LEVEL=debug` for the server. Restart the server after changing the configuration or rebuilding the code.
@@ -89,6 +105,7 @@ Use `ref` to follow one tool call and `challengeId` to follow a challenge across
 | `verification.otp.received` | The private form received the RTI email OTP. |
 | `captcha.submitting` | Compare the answer used for this attempt with the image. The source is `client` for MCP input, including answers relayed from chat, or `private_form` for direct entry. |
 | `captcha.result` | Check the outcome alongside `form.validation_message`, `captcha.retry` or `verification.succeeded`. |
+| `verification.outcome` | The reason and next action reported by `login`. A generic rejection of verification details does not identify which field failed. |
 
 The OTP screen's CAPTCHA answer can arrive minutes before the private form submits both values. Use the timestamps to distinguish receipt from submission. An image shows what the server captured at that moment. The portal can change the image later. Direct entry in the portal's Chrome window bypasses the private form.
 

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Authority } from "./directory.js";
 
 const required = z.string().trim().min(1);
+const captchaAnswer = z.string().trim().regex(/^[a-zA-Z0-9]{1,6}$/).optional();
 export const draftLimit = 3000;
 
 export function measureDraft(input: string) {
@@ -13,40 +14,46 @@ export function measureDraft(input: string) {
 }
 
 export const loginInput = z.strictObject({
-  action: z.enum(["request", "status", "history", "reconcile"]).default("request"),
-  email: z.email(),
-  verification: z.enum(["chat", "chrome"]).default("chat").describe("For requests, verify privately from chat or manually in Chrome."),
-  registration: required.optional().describe("Required for status only"),
-  acceptedUndertakingId: z.uuid().optional().describe("Only after the user confirms all four points for this email."),
-  challengeId: z.uuid().optional().describe("Latest email or OTP-screen CAPTCHA ID. Omit answer to show the user the challenge."),
-  answer: z.string().trim().regex(/^[a-z0-9]{1,6}$/i).optional().describe("Answer to the current CAPTCHA image only. Never the emailed OTP."),
-}).refine(input => !input.answer || !!input.challengeId, "Supply the challengeId with the CAPTCHA answer.");
+  action: z.enum(["request", "status", "history", "reconcile"]).default("request")
+    .describe("Request starts or resumes a filing. Status looks up one registration, history lists prior requests and reconcile checks a payment."),
+  email: z.email().describe("Applicant email for this session. Changing email starts a separate login."),
+  verification: z.enum(["chat", "chrome"]).default("chat")
+    .describe("Request verification via a private OTP link with CAPTCHA assistance, or direct entry in Chrome. Lookups use Chrome."),
+  registration: required.optional().describe("RTI registration number. Required for status and excluded from other actions."),
+  acceptedUndertakingId: z.uuid().optional().describe("ID returned with the undertaking for this email. Valid after the user accepts all four points and the exact request."),
+  challengeId: z.uuid().optional().describe("Current login CAPTCHA ID. Without an answer, opens manual entry in Chrome or the private tab."),
+  answer: captchaAnswer.describe("Answer for this challengeId. The email screen accepts up to two characters. The emailed OTP stays private."),
+}).refine(input => !input.answer || !!input.challengeId, "A CAPTCHA answer requires its challengeId.")
+  .refine(input => input.action === "status" ? !!input.registration : !input.registration, "Only status requires a registration number.")
+  .refine(input => input.action === "request" || !(input.acceptedUndertakingId || input.challengeId), "Undertaking and CAPTCHA IDs belong to request verification.")
+  .refine(input => !(input.acceptedUndertakingId && input.challengeId), "Undertaking acceptance and CAPTCHA entry are separate login stages.");
 
 export type PortalInput = z.infer<typeof loginInput>;
 
 export const applicantDetails = z.object({
-  name: required,
-  gender: z.enum(["Male", "Female", "Third Gender"]),
-  address: z.array(required).min(1).max(3).describe("Complete postal address, one to three lines. Include unchanged lines when correcting one line."),
-  pinCode: z.string().regex(/^\d{6}$/).nullable().optional().describe("Optional. Use null to clear a previous PIN code."),
+  name: required.describe("Applicant's full name for the RTI form."),
+  gender: z.enum(["Male", "Female", "Third Gender"]).describe("Applicant's selection from the portal's gender options."),
+  address: z.array(required).min(1).max(3).describe("Complete postal address in one to three lines. An edit replaces all lines."),
+  pinCode: z.string().regex(/^\d{6}$/).nullable().optional().describe("Optional six-digit postal PIN. Null clears a previous value."),
   state: required.describe("Applicant's state or union territory in India"),
-  belowPovertyLine: z.boolean(),
+  belowPovertyLine: z.boolean().describe("Whether the applicant claims the BPL fee exemption. A claim requires a certificate upload in Chrome."),
 });
 
 export type Applicant = z.infer<typeof applicantDetails>;
 export type ApplicantChanges = Partial<Applicant>;
 
 export const draftInput = z.strictObject({
-  mode: z.enum(["new", "edit"]).describe("New fills the application. Edit changes only supplied fields or submits the current review."),
-  authorityId: required.optional().describe("ID from search_authority"),
-  text: required.regex(/^[a-zA-Z0-9 ,.\-_()/@:&?\\%\r\n]+$/, "Use the RTI portal's allowed characters only.").optional(),
+  mode: z.enum(["new", "edit"]).describe("New requires authorityId and text. Edit accepts either changed fields or a separate submission with approvedDraftId."),
+  authorityId: required.optional().describe("Central authority ID from search_authority in this session."),
+  text: required.regex(/^[a-zA-Z0-9 ,.\-_()/@:&?\\%\r\n]+$/, "Use the RTI portal's allowed characters only.").optional()
+    .describe(`Exact request for existing records, excluding applicant contact details. Limit ${draftLimit} characters, counting each line break twice.`),
   ...applicantDetails.partial().shape,
-  approvedDraftId: z.uuid().optional().describe("Use in edit mode only after approval of this exact request. Omit all form fields."),
-  answer: z.string().trim().regex(/^[a-z0-9]{1,6}$/i).optional().describe("Current application CAPTCHA answer. When a CAPTCHA is pending, omit answer to show it in Chrome."),
+  approvedDraftId: z.uuid().optional().describe("Latest review ID for the approved authority and text. Submitting it in edit mode excludes all form fields. Edits replace this ID."),
+  answer: captchaAnswer.describe("Application CAPTCHA for this approvedDraftId. Omitting a required answer shows the image in Chrome."),
 }).refine(({ mode, approvedDraftId, answer, ...fields }) => {
   if (approvedDraftId) return mode === "edit" && !Object.keys(fields).length;
   return !answer && (mode === "edit" ? Object.keys(fields).length > 0 : !!fields.authorityId && !!fields.text);
-}, "New requires authorityId and text. Submit separately with edit, approvedDraftId and the current CAPTCHA answer if shown.");
+}, "New requires authorityId and text. Edit requires fields to change or an approvedDraftId with an optional CAPTCHA answer.");
 
 export type DraftInput = z.infer<typeof draftInput>;
 
@@ -63,6 +70,6 @@ export const method = z.enum([
 export type PaymentMethod = z.infer<typeof method>;
 
 export const paymentInput = z.strictObject({
-  draftId: z.uuid().describe("ID returned when draft_rti reaches the payment screen"),
-  method: method.optional().describe("Omit to ask the user. Supply only their choice on the payment screen."),
+  draftId: z.uuid().describe("ID returned by draft_rti at payment_ready for this application."),
+  method: method.optional().describe("User's selected payment method. Omission requests a choice without starting the gateway handoff."),
 });

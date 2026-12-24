@@ -3,9 +3,10 @@ import type { CaptchaChallenge } from "../components/Captcha.js";
 import { FormValidationError } from "../components/ValidationMessages.js";
 import type { PortalInput } from "../inputs.js";
 import { debug, info, stage, step } from "../log.js";
-import { privateOtpLink, type OtpChallenge } from "../privateOtpLink.js";
+import { privateOtpLink, type OtpChallenge, type VerificationUpdate } from "../privateOtpLink.js";
 import { captchaReply, reply, validation } from "../replies.js";
 import type { Session } from "../session.js";
+import { openEmailVerification } from "./openPortal.js";
 
 type Challenge = CaptchaChallenge & { currentOtp?: () => Promise<boolean> };
 
@@ -13,6 +14,7 @@ export class RequestVerification {
   private challenge?: Challenge;
   private link?: Awaited<ReturnType<typeof privateOtpLink>>;
   private manual = false;
+  private restart = false;
 
   constructor(private readonly session: Session) {}
 
@@ -21,14 +23,18 @@ export class RequestVerification {
     stage("checking the login form");
     const { verification, action, email } = this.session;
     // The user can finish in Chrome while chat still holds a CAPTCHA.
-    if (this.challenge && await this.session.application.isOpen()) {
+    if ((this.challenge || this.restart) && await this.session.application.isOpen()) {
       this.close();
       return;
     }
     if (input.challengeId && input.challengeId !== this.challenge?.id) {
       throw new Error("The answer was not sent. Use only the latest login CAPTCHA.");
     }
-    if (this.link || this.manual) return this.wait();
+    if (this.restart) {
+      // Only an explicit rejection can restart verification for the same approved email.
+      await openEmailVerification(this.session);
+      this.restart = false;
+    } else if (this.link || this.manual) return this.wait();
 
     if (this.challenge && !input.challengeId && input.verification !== "chrome") return this.present(this.challenge);
     if (this.challenge?.currentOtp) {
@@ -60,21 +66,21 @@ export class RequestVerification {
 
       stage("preparing email verification");
       await verification.email.fill(email, action === "status" ? input.registration : undefined);
-      if (action !== "request") return reply("Complete verification in Chrome, then use save_record when the result appears.");
-      if (input.verification === "chat") return this.emailCaptcha();
+      if (action !== "request") return reply("The lookup is open in Chrome for user verification.",
+        { status: "lookup_pending", verification: "chrome" });
+      if (!this.manual && input.verification === "chat") return this.emailCaptcha();
       this.manual = true;
-      return reply("Complete verification in Chrome. Call login with just the same email to wait for the application.");
+      return this.pending();
     } catch (error) {
       if (!(error instanceof FormValidationError) || !await step("checking whether the login form is still open", current)) throw error;
-      return validation(reply(error.message + " Correct the indicated login details in the same window with login. "
-        + "A different request email requires a new undertaking."), error.issues);
+      return validation(reply(error.message + " The login form is still editable."), error.issues);
     }
   }
 
   private present({ id, image, currentOtp }: Challenge) {
-    const screen = currentOtp ? "OTP screen" : "email screen";
-    return captchaReply(image, `RTI CAPTCHA on the ${screen}. If permitted and clear, solve the image and call login with the same email, challengeId ${id} and answer. `
-      + "If you cannot answer, call login with the same email and challengeId only to show it to the user. Never ask for an OTP in chat.");
+    const screen = currentOtp ? "otp" : "email";
+    return captchaReply(image, `CAPTCHA on the ${currentOtp ? "OTP" : "email"} screen. challengeId ${id}`,
+      { status: "captcha_required", screen, challengeId: id });
   }
 
   private async emailCaptcha(retry?: "rejected") {
@@ -90,20 +96,28 @@ export class RequestVerification {
     debug("captcha.fallback", { step: "email", challengeId: id });
     await this.session.showBrowser();
     await this.session.verification.email.captcha.focus();
-    return reply(notice + "Ask the user to read the security image in the RTI Online Chrome window and reply with only its answer. "
-      + "Call login with the same email, answer and internal challengeId " + id);
+    return reply(notice + "The email CAPTCHA is visible in Chrome. challengeId " + id,
+      { status: "captcha_required", screen: "email", challengeId: id, captcha: "chrome" });
   }
 
   private async openPrivateForm(captcha?: OtpChallenge) {
     stage("preparing private verification");
     this.link = await privateOtpLink(this.session, captcha);
     const fields = captcha && !captcha.answer ? "email OTP and security code" : "email OTP";
-    return reply(`[Enter the RTI ${fields} privately](${this.link.url}). The link stays available for up to five minutes. You can also verify in the existing Chrome window. Keep codes out of chat.\nShow the link now, then call login with just the same email to wait.`);
+    return reply(`[Enter the RTI ${fields} privately](${this.link.url}). The link is valid for up to five minutes.`,
+      { status: "verification_pending", verification: "private_tab" });
+  }
+
+  private pending() {
+    const verification = this.link?.active ? "private_tab" : "chrome";
+    return reply("Verification is pending in " + (verification === "private_tab" ? "the private tab." : "Chrome."),
+      { status: "verification_pending", verification });
   }
 
   private async wait() {
     stage("verifying the email");
-    const signal = this.link?.signal;
+    const link = this.link;
+    const signal = link?.signal;
     try {
       if (await this.session.application.waitForForm(signal)) {
         info("application.ready");
@@ -111,21 +125,37 @@ export class RequestVerification {
         return;
       }
     } catch (error) {
-      if (!signal?.aborted) throw error;
-      const retry = this.link?.takeRetry();
-      if (retry) return validation(reply(retry + " Continue in the same private tab. Keep waiting with login. Never request private codes in chat."),
-        [{ field: "Email verification", message: retry }]);
-      throw new Error(signal.reason.message + " Stop polling and check the existing window.");
+      if (!link || !signal?.aborted) throw error;
+      return this.problem(link.takeUpdate());
     }
-    await this.session.verification.checkPending(!!this.link);
+    // The private tab owns its retries. The previous error can still be visible
+    // in Chrome until the user submits the correction.
+    if (!link?.active) {
+      const rejection = await this.session.verification.checkPending();
+      if (rejection) return this.problem({
+        ...rejection, nextAction: rejection.retry ? "retry_chrome" : "restart_verification",
+      });
+    }
     info("verification.pending");
-    return reply(this.link?.active
-      ? "Verification is pending. Keep waiting with login and the same email. Do not reopen the portal."
-      : "Wait for the user to finish in Chrome, then call login with just the same email.");
+    return this.pending();
+  }
+
+  private problem({ reason, message, nextAction }: VerificationUpdate) {
+    if (nextAction !== "retry_private") {
+      this.close();
+      this.restart = nextAction === "restart_verification";
+      if (!this.restart) this.manual = true;
+    }
+    info("verification.outcome", { reason, nextAction });
+    if (nextAction === "check_portal") {
+      return { ...reply(message, { status: "verification_unconfirmed", reason, nextAction }), isError: true };
+    }
+    return validation(reply(message, { reason, nextAction }), [{ field: "Email verification", message }]);
   }
 
   close() {
     this.challenge = undefined;
     this.link?.close();
+    this.link = undefined;
   }
 }

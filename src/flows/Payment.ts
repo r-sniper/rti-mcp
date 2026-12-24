@@ -40,10 +40,11 @@ export class Payment {
     }
   }
 
-  private async handoff(instruction: string) {
+  private async handoff(method: PaymentMethod) {
     stage("showing the payment window in Chrome");
     await this.session.showBrowser();
-    return { ...reply(instruction + paymentNotice), isError: false };
+    const message = method === manual ? "Payment options are open in Chrome." : method + " opened in Chrome.";
+    return reply(message + paymentNotice, { status: "payment_handoff", method });
   }
 
   async open(choice: PaymentMethod): Promise<CallToolResult> {
@@ -52,7 +53,7 @@ export class Payment {
     this.checkNotStarted();
     if (choice === manual) {
       this.attempt = "manual";
-      return this.handoff("Choose the method in the current Chrome window.");
+      return this.handoff(choice);
     }
     this.attempt = "opening";
     try {
@@ -68,14 +69,15 @@ export class Payment {
         this.attempt = "method";
         if (!qr) return paymentError("UPI opened. Verify the QR and fee directly on SBI.");
         stage("preparing the payment QR for chat");
-        return chatImage(this.session.page, qr.bytes, "SBI UPI QR for this RTI",
+        const image = await chatImage(this.session.page, qr.bytes, "SBI UPI QR for this RTI",
           "RTI application fee ₹10. Gateway UPI ID " + qr.payee +
           ". Verify the recipient and ₹10 in your UPI app before approving there. Never share your PIN. If already debited, do not scan again.");
+        return { ...image, structuredContent: { status: "payment_handoff", method: choice } };
       }
       stage("opening the selected payment method");
       await gateway.openBankOrCard(choice);
       this.attempt = "method";
-      return this.handoff(choice + " opened in Chrome.");
+      return this.handoff(choice);
     } catch (error) {
       if (!isTimeout(error) && !(error instanceof ActionError)) throw error;
       return paymentError(progress[this.attempt]);

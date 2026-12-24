@@ -20,13 +20,13 @@ export class Filing {
   constructor(private readonly session: Session, private readonly draft: Draft) {}
 
   resume() {
-    return reply(this.nextStep());
+    return reply(this.applicationState(), { status: "application_active" });
   }
 
-  private nextStep() {
-    if (this.current) return "Use draft_rti in edit mode with only the fields to change.";
-    if (this.review) return "Continue with the latest preview in draft_rti. The application form is no longer editable.";
-    return "Continue in the existing window. If the outcome is unclear, check history or reconcile. Do not resubmit.";
+  private applicationState() {
+    if (this.current) return "The current application is editable.";
+    if (this.review) return "The latest preview is open and the application is no longer editable.";
+    return "The application is no longer editable. Submission status requires confirmation.";
   }
 
   async fill() {
@@ -41,7 +41,7 @@ export class Filing {
     stage("checking the application before editing");
     const { application } = this.session;
     const current = this.current;
-    if (!current) throw new Error("There is no verified form available to edit. No fields were changed. " + this.nextStep());
+    if (!current) throw new Error("No fields were changed. " + this.applicationState());
     this.current = undefined;
     this.review = undefined;
     if (!await current()) throw new Error("No fields were changed. " + checkStatus);
@@ -51,7 +51,7 @@ export class Filing {
     } catch (error) {
       if (!(error instanceof FormValidationError)) throw error;
       this.current = current;
-      return validation(reply("No application details were changed. " + error.message + " Then retry the edit."), error.issues);
+      return validation(reply("No application details were changed. " + error.message), error.issues);
     }
     stage("editing the application");
     const checks = await application.form.fill({ applicant: fields, authority, text });
@@ -86,8 +86,7 @@ export class Filing {
       throw new Error(error.message + " " + checkStatus);
     }
     this.current = current;
-    return validation(reply("Email verification succeeded. " + error.message + " Payment has not started. The verified form is still open. "
-      + "Ask only for the affected details. Use draft_rti in edit mode with just those fields, including the same values if the user asks to retry."), error.issues);
+    return validation(reply(error.message + " The verified form is still editable. Payment has not started."), error.issues);
   }
 
   private async showReview(notice: string, current?: () => Promise<boolean>, retry?: "rejected") {
@@ -97,15 +96,13 @@ export class Filing {
     const id = challenge?.id ?? randomUUID();
     this.current = current;
     this.review = { id, preview, hasCaptcha: !!challenge };
-    const details = notice + authority.name + "\n\n" + text + "\n\n"
-      + "Use the user's approval only for this exact authority and text. Call draft_rti in edit mode with internal approvedDraftId " + id;
+    const details = notice + authority.name + "\n\n" + text + "\n\napprovedDraftId " + id;
+    const review = { status: "review_ready", approvedDraftId: id };
     if (challenge) {
       if (retry) return this.showInChrome(preview, id, notice);
-      return captchaReply(challenge.image, details + " and answer. If permitted and clear, solve this application CAPTCHA for the approved request. "
-        + "Otherwise call draft_rti in edit mode with just approvedDraftId to show the CAPTCHA in Chrome. "
-        + "An answer opens payment options. The user authorizes payment separately.");
+      return captchaReply(challenge.image, details + "\nApplication CAPTCHA required.", review);
     }
-    return reply(details + (applicant.belowPovertyLine ? " to continue with BPL evidence in Chrome." : " to submit the request for payment."));
+    return reply(details + (applicant.belowPovertyLine ? "\nBPL certificate required in Chrome." : ""), review);
   }
 
   private async showInChrome(preview: PreviewPage, id: string, notice = "") {
@@ -114,8 +111,8 @@ export class Filing {
     debug("captcha.fallback", { step: "application", challengeId: id });
     await this.session.showBrowser();
     await preview.captcha.focus();
-    return reply(notice + "Ask the user to read the security image in the RTI Online Chrome window and reply with only its answer. "
-      + "Leave Make Payment to the tool. For the approved request call draft_rti in edit mode with answer and internal approvedDraftId " + id);
+    return reply(notice + "The application CAPTCHA is visible in Chrome. approvedDraftId " + id,
+      { status: "review_ready", approvedDraftId: id, captcha: "chrome" });
   }
 
   async submit(id: string, answer?: string) {
@@ -123,8 +120,8 @@ export class Filing {
     const review = this.review;
     if (!review || review.id !== id || (!review.hasCaptcha && answer)) {
       const next = review
-        ? "The submission does not match the current preview. Use the latest draft ID and only the answer for its CAPTCHA, if shown."
-        : "There is no active preview to submit. " + this.nextStep();
+        ? "The submission does not match the current preview."
+        : "There is no active preview to submit. " + this.applicationState();
       throw new Error("This attempt stopped before changing any fields or submitting the application. " + next);
     }
     if (review.hasCaptcha && !answer) return this.showInChrome(review.preview, id);
@@ -144,7 +141,7 @@ export class Filing {
       if (this.draft.applicant.belowPovertyLine) {
         stage("opening Chrome for the BPL certificate");
         await this.session.showBrowser();
-        return reply("Upload the BPL certificate, complete the security code and submit in Chrome. Use save_record when the result appears.");
+        return reply("Chrome is open for the user's BPL certificate upload, security code and submission.", { status: "bpl_handoff" });
       }
       if (current && !review.hasCaptcha && await application.needsPreview()) {
         await step("opening the RTI preview", () => application.preview());
@@ -180,9 +177,6 @@ export class Filing {
     const payment = new Payment(this.session, id);
     await payment.checkScreen();
     this.payment = payment;
-    return {
-      structuredContent: { status: "payment_ready", draftId: id },
-      ...reply("RTI Online is showing the ₹10 payment screen. Call make_payment with only draftId " + id + " to ask the user for their choice."),
-    };
+    return reply("RTI Online is showing the ₹10 payment screen. draftId " + id, { status: "payment_ready", draftId: id });
   }
 }

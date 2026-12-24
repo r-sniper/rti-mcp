@@ -11,6 +11,7 @@ type Destination = Locator | ((url: URL) => boolean);
 
 interface ActionOptions {
   captcha?: boolean;
+  validation?: Locator;
   timeout?: number;
   confirmation?: { url: string; message: string; waitForRedirectOnDismissal?: boolean };
 }
@@ -26,7 +27,8 @@ async function clickAndWait(button: Locator, activity: Activity, destination: De
   const page = button.page();
   const target = typeof destination === "function" ? destination : destination.filter({ visible: true }).first();
   const reached = () => typeof target === "function" ? target(new URL(page.url())) : target.isVisible();
-  const invalid = invalidFields(page);
+  const fields = invalidFields(page);
+  const invalid = options.validation ? fields.or(options.validation) : fields;
   const challenge = Captcha.error(page);
   let priorCaptcha = options.captcha && await challenge.isVisible();
   let confirmation = options.confirmation;

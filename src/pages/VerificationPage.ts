@@ -4,13 +4,24 @@ import { OtpForm } from "../components/OtpForm.js";
 import { debugValidation, FormValidationError } from "../components/ValidationMessages.js";
 import { onPortal, origin, type PortalContext } from "../utils/activity.js";
 import { named, pageContext } from "../utils/browserLog.js";
+import { ActionError, PortalHttpError } from "../utils/errors.js";
 import { ApplicationPage } from "./ApplicationPage.js";
+
+const messages = {
+  invalid_details: 'RTI Online rejected the email verification details ("Invalid Details").',
+  invalid_otp: "RTI Online rejected the email OTP.",
+  expired_otp: "RTI Online says the email OTP has expired.",
+  invalid_captcha: "RTI Online rejected the security code.",
+};
+
+type Rejection = keyof typeof messages;
 
 export class VerificationPage {
   readonly email: EmailForm;
   readonly otp: OtpForm;
 
   private readonly context: PortalContext;
+  private readonly notices;
 
   constructor(context: PortalContext) {
     this.context = pageContext(context, "VerificationPage");
@@ -21,6 +32,13 @@ export class VerificationPage {
     // The email form also mentions OTP and masks the mobile number as a password.
     const editableEmail = page.locator(EmailForm.emailSelector + ":visible:enabled:not([readonly])");
     this.otp = new OtpForm(forms.filter({ hasNot: editableEmail }), activity);
+    // The OTP result can be plain text with no form left on the page.
+    const notice = (pattern: RegExp) => named(page.getByText(pattern).filter({ visible: true }).first(), "verificationError");
+    this.notices = {
+      invalid_details: notice(/^invalid\s+details[.!\s]*$/i),
+      invalid_otp: notice(/\b(?:(?:invalid|incorrect|wrong)\s+OTP|OTP\s+(?:(?:is|was)\s+)?(?:invalid|incorrect|wrong|does not match))\b/i),
+      expired_otp: notice(/\b(?:expired\s+OTP|OTP\s+(?:(?:has|is)\s+)?expired)\b/i),
+    };
   }
 
   static isRequestUrl(url: URL) {
@@ -58,25 +76,66 @@ export class VerificationPage {
     return this.context.page.url() === url && this.otp.code.isVisible();
   }
 
-  async verifyOtp(code: string, answer?: string) {
+  private async rejection(reason: Rejection) {
+    const retry = reason !== "expired_otp" && await this.otp.code.isVisible();
+    return { reason, message: messages[reason], retry };
+  }
+
+  private async readRejection() {
     const { page } = this.context;
+    if (!onPortal(page)) return;
+    const notices = { ...this.notices, invalid_captcha: Captcha.error(page) };
+    for (const reason of Object.keys(notices) as Rejection[]) {
+      const notice = notices[reason];
+      if (await notice.isVisible()) {
+        await debugValidation(notice);
+        return this.rejection(reason);
+      }
+    }
+  }
+
+  async verifyOtp(code: string, answer?: string) {
+    const { page, activity } = this.context;
     const application = ApplicationPage.requestField(page);
-    const outcome = await this.otp.submitCode(code, answer, application).catch(error => {
-      if (error instanceof FormValidationError
+    const { invalid_details, invalid_otp, expired_otp } = this.notices;
+    const validation = invalid_details.or(invalid_otp).or(expired_otp);
+    const { submissions } = activity;
+    let outcome;
+    try {
+      outcome = await this.otp.submitCode(code, answer, application, validation);
+    } catch (error) {
+      // RTI Online can serve the rejection page with HTTP 500. Inspect only a
+      // submitted attempt so an old notice cannot explain a failed field edit.
+      if (activity.submissions !== submissions && (error instanceof PortalHttpError || error instanceof ActionError)) {
+        if (onPortal(page) && await application.isVisible()) return "verified";
+        const rejection = await this.readRejection();
+        if (rejection) return rejection;
+      }
+      if (error instanceof FormValidationError && activity.submissions === submissions
         && error.issues.every(({ field }) => /^(?:otp|one[- ]time (?:code|password)|captcha|security code)$/i.test(field))) return "needsInput";
       throw error;
-    });
+    }
     if (onPortal(page) && await application.isVisible()) return "verified";
+    if (onPortal(page) && outcome === "captcha") return this.rejection("invalid_captcha");
     if (!onPortal(page) || !await this.otp.code.isVisible()) return "unexpected";
-    if (outcome === "needsInput") return "needsInput";
-    if (answer && outcome === "captcha" && await this.otp.captcha.hasImageAndInput()) return "rejected";
     return "incomplete";
   }
 
-  async checkPending(privateLink: boolean) {
+  async checkPending() {
     const { page, activity } = this.context;
+    // A manual submission in Chrome has no performAction to consume its HTTP result.
+    const failure = await activity.ready().catch(error => {
+      if (error instanceof PortalHttpError) return error;
+      throw error;
+    });
+    const rejection = await this.readRejection();
+    if (rejection?.reason === "invalid_captcha" && await this.email.captcha.input.isVisible()) {
+      return { ...rejection, retry: true };
+    }
+    if (rejection) return rejection;
+    if (failure) throw failure;
     const errorNotice = page.locator('[role="alert"]:visible, .error:visible, .validation-error:visible').filter({ hasText: /invalid|incorrect|expired|failed/i });
-    if (await named(errorNotice, "verificationError").count() && !(privateLink && await Captcha.error(page).isVisible())) {
+    if (await named(errorNotice, "verificationError").count()) {
       await debugValidation(errorNotice);
       throw new Error("RTI Online displayed a verification error. Check the existing window before retrying.");
     }

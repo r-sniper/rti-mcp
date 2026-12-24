@@ -6,7 +6,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { Page } from "playwright-core";
 
 // Some local clients render files in chat, others display the MCP image directly.
-export async function chatImage(page: Page, bytes: Buffer, label: string, instruction: string): Promise<CallToolResult> {
+export async function chatImage(page: Page, bytes: Buffer, label: string, caption: string): Promise<CallToolResult> {
   const path = join(tmpdir(), "rti-" + randomUUID() + ".png");
   await writeFile(path, bytes, { mode: 0o600 });
   const timer = setTimeout(clean, 5 * 60_000);
@@ -22,7 +22,7 @@ export async function chatImage(page: Page, bytes: Buffer, label: string, instru
   return {
     content: [
       { type: "image", mimeType: "image/png", data: bytes.toString("base64"), annotations: { audience: ["user"] } },
-      { type: "text", text: "Show this image once: ![" + label + "](" + path.replaceAll("\\", "/") + ")\n" + instruction },
+      { type: "text", text: "![" + label + "](" + path.replaceAll("\\", "/") + ")\n" + caption },
     ],
   };
 }
