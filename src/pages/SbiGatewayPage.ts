@@ -26,7 +26,7 @@ export class SbiGatewayPage {
   private option(choice: GatewayMethod) {
     const { page } = this.context;
     const name = methods[choice];
-    // On SBI's tiled layout every button is named "Click Here". Use the nearest tile with this label.
+    // Older tiles use a generic "Click Here" control next to the method label.
     const tile = page.getByText(name).locator("xpath=ancestor::*[.//a or .//button or .//input[@type='submit' or @type='button']][1]");
     return named(buttonOrLink(page, name).or(buttonOrLink(tile, /^click here$/i)), choice);
   }
@@ -38,8 +38,16 @@ export class SbiGatewayPage {
     return onGateway(this.context.page);
   }
 
-  openUpi() {
-    return new UpiQr(this.context).open(this.option("UPI QR"));
+  async openUpi() {
+    const { page } = this.context;
+    const option = this.option("UPI QR");
+    // The stretched link covers the arrow. A click on the card reaches its own UPI overlay.
+    const card = named(page.locator(".content_inter_section.card")
+      .filter({ has: page.getByRole("link", { name: "UPI", exact: true }) })
+      .filter({ has: page.locator('a.stretched-link[name="paymoderadio"][onclick*="paySubmitUPI"]') }), "upiCard");
+    const upi = new UpiQr(this.context);
+    await upi.open(await card.isVisible() ? card : option);
+    return upi;
   }
 
   async openBankOrCard(choice: Exclude<GatewayMethod, "UPI QR">) {
