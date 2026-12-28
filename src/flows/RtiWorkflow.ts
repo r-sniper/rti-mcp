@@ -64,7 +64,7 @@ export class RtiWorkflow {
     if (mode === "edit") {
       if (!this.filing) throw new Error("No active application. No fields were changed. Start with draft_rti in new mode.");
       if (approvedDraftId) return this.filing.submit(approvedDraftId, answer);
-    } else if (this.filing) return this.filing.resume();
+    } else if (this.filing && !this.filing.canRetryFill) return this.filing.resume();
 
     const authority = authorityId ? this.directory?.find(item => item.id === authorityId) : undefined;
     if (authorityId && !authority) throw new Error("No fields were changed. Choose an ID from search_authority first.");
@@ -78,7 +78,7 @@ export class RtiWorkflow {
       text = measured.text;
     }
 
-    if (this.filing) return this.filing.edit(fields, authority, text);
+    if (mode === "edit") return this.filing!.edit(fields, authority, text);
     if (!authority || !text) throw new Error("Include the authority ID and request text for a new application.");
     if (!this.session && !Object.keys(fields).length) return reply(authority.name + "\n\n" + text);
     stage("checking the login session");
@@ -90,7 +90,9 @@ export class RtiWorkflow {
       return validation(reply("Collect only the missing details (" + missing.join(", ") + "), then call draft_rti in new mode with the complete application."),
         missing.map(field => ({ field, message: "This field is required." })));
     }
-    this.filing = new Filing(this.session, { authority, text, applicant: applicant.data });
+    const draft = { authority, text, applicant: applicant.data };
+    if (this.filing) return this.filing.retryFill(draft);
+    this.filing = new Filing(this.session, draft);
     return this.filing.fill();
   }
 

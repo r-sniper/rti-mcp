@@ -26,7 +26,7 @@ export async function startSession({ action, email, verification }: PortalInput)
   browser.once("disconnected", () => process.stdin.off("end", close));
   page.once("close", close);
 
-  const folder = join(homedir(), "Downloads", "rti-mcp", randomUUID());
+  const folder = join(process.env.RTI_MCP_OUTPUT_DIR || join(homedir(), "Downloads", "rti-mcp"), randomUUID());
   const context = { page, activity };
   return {
     ...context, action, email, folder,

@@ -48,7 +48,7 @@ export type ApplicantChanges = Partial<Applicant>;
 export const draftInput = z.strictObject({
   mode: z.enum(["new", "edit"]).describe("New fills the application. Edit changes only supplied fields or submits the current review."),
   authorityId: required.optional().describe("ID from search_authority"),
-  text: required.regex(/^[a-zA-Z0-9 ,.\-_()/@:&?\\%\r\n]+$/, "Use the RTI portal's allowed characters only.").optional(),
+  text: required.regex(/^[\p{L}\p{M}\p{Nd}।॥ ,.\-_()/@:&?\\%\r\n]+$/u, "Use the RTI portal's allowed characters only.").optional(),
   ...applicantDetails.partial().shape,
   approvedDraftId: z.uuid().optional().describe("Use in edit mode only after approval of this exact request. Omit all form fields."),
   answer: z.string().trim().regex(/^[a-zA-Z0-9]{1,6}$/).optional().describe("Current application CAPTCHA answer. When a CAPTCHA is pending, omit answer to show it in Chrome."),

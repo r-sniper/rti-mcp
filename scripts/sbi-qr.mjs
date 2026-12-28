@@ -35,10 +35,7 @@ export async function openQrForInspection(session) {
 }
 
 // Check both chat representations while the temporary file is still available.
-export async function verifyChatQr(payment) {
-  await payment.checkScreen();
-  const result = await payment.open("UPI QR");
-  if (result.isError) throw new Error(result.content[0].text);
+export async function verifyChatQr(result) {
   if (!isCallToolResult(result)) throw new Error("Invalid MCP tool response.");
   const image = result.content.find(item => item.type === "image" && item.mimeType === "image/png");
   const message = result.content.find(item => item.type === "text").text;
