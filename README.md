@@ -58,6 +58,22 @@ With chat verification, Chrome starts minimized. You can restore the window at a
 
 After you approve CAPTCHA assistance, the server sends the client a cropped image at email entry, on the OTP screen if a CAPTCHA appears, and on the application form. If the client can't answer or the portal rejects the answer, use the image in the RTI Online Chrome window for email entry and the application, or on the private verification page for the OTP step. Enter the emailed OTP only on the private page or RTI Online. You can also choose **Chrome** verification at the start.
 
+## Inspect the live UPI flow locally
+
+Run `npm run inspect:upi -- --live` from the repo in an interactive terminal. This builds the project and opens Chrome. The command accepts the [RTI Online undertaking](https://rtionline.gov.in/guidelines.php?request) for the supplied email. Use it only with the applicant's authorization. It sends a labelled test request with dummy applicant details to RTI Online, selects CRIS and opens a real ₹10 SBI session. **Stop at the QR. Do not scan it or authorize payment.** Keep this command out of unattended CI.
+
+Supply the email at the prompt or through `RTI_EMAIL`. Enter each CAPTCHA and the new RTI email OTP at the hidden terminal prompts. An authorized local agent can supply these inputs through the same terminal using the current challenge image and the matching email. The script has no mailbox credentials.
+
+| Option | Behavior |
+| --- | --- |
+| `--stop-at email`, `otp`, `application`, `payment`, `gateway`, `upi` or `qr` | Stop at the selected stage. The default is `qr`. |
+| `--mcp` | Call the production `Payment.open("UPI QR")`, validate its MCP response, decode the user-facing QR, check the payee and compare the image with the linked PNG. Without this flag the script checks the arrow's click target and uses the same SBI page and QR component directly. |
+| `--close` | Close Chrome at the end. Otherwise inspect the open page and press Enter to close it. |
+
+Each run opens the gateway at most once. A failed handoff never switches paths. The `--mcp` check ends at the tool response. It does not launch a chat client.
+
+Stripped SBI HTML is saved under `tmp/upi-*/` with scripts, hidden fields, transaction references and QR images removed. Type `save` at the final prompt to capture a changed SBI screen. The run folder is ignored by Git. Keep it private, especially if a run is interrupted before the temporary challenge and application preview are removed.
+
 ## Diagnose a browser failure
 
 Add `--debug` after the path to `dist/index.js` in your MCP client configuration, or set `RTI_MCP_LOG_LEVEL=debug` for the server. Restart the server after changing the configuration or rebuilding the code.

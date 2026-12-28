@@ -13,6 +13,7 @@ const checkStatus = "Use the existing Chrome window. If the outcome is unclear, 
 const progress = {
   opening: "RTI Online showed the ₹10 fee. The SBI gateway has not been confirmed.",
   gateway: "The SBI gateway opened. The selected payment method has not been confirmed.",
+  upi: "SBI opened UPI. The payment QR could not be verified.",
   method: "The selected payment method opened.",
   manual: "You chose to pay in Chrome.",
 };
@@ -63,10 +64,13 @@ export class Payment {
       const gateway = new SbiGatewayPage(this.session);
       if (!await gateway.ready(choice)) return paymentError(progress.gateway);
       if (choice === "UPI QR") {
-        stage("checking the payment QR");
-        const qr = await gateway.openUpi();
+        stage("opening UPI on SBI");
+        const upi = await gateway.openUpi();
+        this.attempt = "upi";
+        stage("generating and verifying the payment QR");
+        const qr = await upi.verifiedPayment();
+        if (!qr) return paymentError(progress.upi);
         this.attempt = "method";
-        if (!qr) return paymentError("UPI opened. Verify the QR and fee directly on SBI.");
         stage("preparing the payment QR for chat");
         return chatImage(this.session.page, qr.bytes, "SBI UPI QR for this RTI",
           "RTI application fee ₹10. Gateway UPI ID " + qr.payee +
