@@ -19,7 +19,9 @@ export class DirectoryPage {
       const entries = new Map<string, { name: string; parent: string }>();
       for (const row of rows) {
         const id = row.getAttribute("data-id")!;
-        const name = row.textContent!.trim().replace(/\s+/g, " ");
+        // The English filing form omits the directory's optional Hindi translation.
+        // Keep slashes in English names such as DGA/PDA.
+        const name = row.textContent!.trim().replace(/\s+/g, " ").replace(/\s+\/\s+\(?\p{Script=Devanagari}.*$/u, "");
         // Level zero entries are ministry choices even when they reference an external parent.
         const parent = row.getAttribute("data-level") === "0" ? "" : row.getAttribute("data-parent")!;
         if (!parent || !entries.has(id)) entries.set(id, { name, parent });

@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
@@ -8,7 +8,8 @@ import { Filing } from "../dist/flows/fileApplication.js";
 import { openEmailVerification } from "../dist/flows/openPortal.js";
 import { loginInput } from "../dist/inputs.js";
 import { startSession } from "../dist/session.js";
-import { openQrForInspection, verifyChatQr } from "./sbi-qr.mjs";
+import { inspectMcp } from "./mcp-inspection.mjs";
+import { openQrForInspection } from "./sbi-qr.mjs";
 import { observeSbi } from "./sbi-markup.mjs";
 
 const applicant = {
@@ -69,6 +70,7 @@ async function preparePayment(session, authority, stop) {
 }
 
 async function inspectUpi({ "stop-at": stopAt, mcp, close }) {
+  if (mcp && ["gateway", "upi"].includes(stopAt)) throw new Error("Use direct inspection for stages inside make_payment.");
   const finished = Symbol("stop");
   async function stop(stage) {
     console.log("Reached " + stage);
@@ -76,14 +78,22 @@ async function inspectUpi({ "stop-at": stopAt, mcp, close }) {
   }
 
   const email = process.env.RTI_EMAIL || await ask("RTI email");
-  const login = loginInput.parse({ email, action: "request", verification: "chrome" });
-  // The English application form omits the directory's optional Hindi translations.
-  const cris = search(await loadDirectory(), "CRIS").find(entry => entry.id === "959");
-  if (!cris) throw new Error("CRIS is unavailable in the RTI directory.");
-  const authority = { ...cris, name: cris.name.split(" / ")[0], ministry: cris.ministry.split(" / ")[0] };
-  console.log(authority.name, text);
   await mkdir("tmp", { recursive: true });
-  const folder = await mkdtemp("tmp/upi-");
+  const folder = await mkdtemp(resolve("tmp", "upi-"));
+  if (mcp) {
+    try {
+      await inspectMcp({ email, folder, answer: answer.bind(null, folder), ask, applicant, text, stop, close });
+    } catch (error) {
+      if (error !== finished) throw error;
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+    return;
+  }
+  const login = loginInput.parse({ email, action: "request", verification: "chrome" });
+  const authority = search(await loadDirectory(), "CRIS").find(entry => entry.id === "959");
+  if (!authority) throw new Error("CRIS is unavailable in the RTI directory.");
+  console.log(authority.name, text);
   const session = { ...await startSession(login), folder };
   const { page } = session;
   const sbi = observeSbi(session, folder, stop);
@@ -91,10 +101,8 @@ async function inspectUpi({ "stop-at": stopAt, mcp, close }) {
     await openEmailVerification(session);
     await verify(session, stop);
     const observed = { ...session, activity: sbi.activity };
-    const payment = await preparePayment(observed, authority, stop);
-    // Choose one route before opening SBI. Never retry a failed handoff.
-    if (mcp) await verifyChatQr(payment);
-    else await openQrForInspection(observed);
+    await preparePayment(observed, authority, stop);
+    await openQrForInspection(observed);
     console.log("Do not scan or pay.");
     console.log("Reached qr");
   } catch (error) {
@@ -126,6 +134,9 @@ const { values } = parseArgs({ options: {
 try {
   if (values.live && stages.includes(values["stop-at"])) await inspectUpi(values);
   else console.log("npm run inspect:upi -- --live [--mcp] [--close] [--stop-at " + stages.join("|") + "]");
+} catch (error) {
+  process.exitCode = 1;
+  console.error(error.message);
 } finally {
   input.close();
 }

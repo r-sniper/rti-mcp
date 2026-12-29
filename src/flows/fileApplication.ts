@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { ApplicationChanges } from "../components/ApplicationForm.js";
 import { FormValidationError, type FormChecks } from "../components/ValidationMessages.js";
 import type { Authority } from "../directory.js";
 import type { ApplicantChanges, Draft } from "../inputs.js";
@@ -8,22 +9,30 @@ import { debug, info, stage, step } from "../log.js";
 import { PreviewPage } from "../pages/PreviewPage.js";
 import { captchaReply, reply, validation } from "../replies.js";
 import type { Session } from "../session.js";
+import { isTimeout } from "../utils/errors.js";
 import { Payment } from "./Payment.js";
 
 const checkStatus = "The verified form changed or submission is uncertain. Check the existing window and RTI history or reconciliation. Do not resubmit.";
 
 export class Filing {
+  private interrupted?: () => Promise<boolean>;
+  private pendingEdit?: ApplicationChanges;
   private current?: () => Promise<boolean>;
   private review?: { id: string; preview: PreviewPage; hasCaptcha: boolean };
   payment?: Payment;
 
-  constructor(private readonly session: Session, private readonly draft: Draft) {}
+  constructor(private readonly session: Session, private draft: Draft) {}
+
+  get canRetryFill() {
+    return !!this.interrupted;
+  }
 
   resume() {
     return reply(this.nextStep());
   }
 
   private nextStep() {
+    if (this.interrupted) return "Filling stopped before submission. Retry draft_rti in new mode with the complete application or use edit to correct fields.";
     if (this.current) return "Use draft_rti in edit mode with only the fields to change.";
     if (this.review) return "Continue with the latest preview in draft_rti. The application form is no longer editable.";
     return "Continue in the existing window. If the outcome is unclear, check history or reconcile. Do not resubmit.";
@@ -32,13 +41,47 @@ export class Filing {
   async fill() {
     const { application, email } = this.session;
     stage("filling the application");
-    await step("waiting for the verified application form", () => application.ready());
-    const checks = await application.form.fill(this.draft, email);
-    return this.validate(checks, "");
+    const { editable } = application.form.checkpoint(this.draft, email);
+    try {
+      await step("waiting for the verified application form", () => application.ready());
+      const checks = await application.form.fill(this.draft, email);
+      return await this.validate(checks, "");
+    } catch (error) {
+      // Only the initial fill can be repeated. Submission never enters this path.
+      if (!await step("checking whether the application is still editable", editable)) throw error;
+      this.interrupted = editable;
+      if (error instanceof FormValidationError) {
+        return validation(reply("Email verification succeeded. " + error.message + " " + this.nextStep()), error.issues);
+      }
+      if (isTimeout(error)) throw new Error("The browser timed out. The verified form is still open. " + this.nextStep());
+      throw error;
+    }
+  }
+
+  async retryFill(draft: Draft) {
+    const editable = this.interrupted;
+    if (!editable) return this.resume();
+    this.interrupted = undefined;
+    if (!await editable()) throw new Error("No fields were changed. " + checkStatus);
+    this.draft = draft;
+    return this.fill();
   }
 
   async edit(fields: ApplicantChanges, authority?: Authority, text?: string) {
     stage("checking the application before editing");
+    // A failed dropdown can leave some changes in Chrome and others still unwritten.
+    // Keep the whole edit and let a correction replace only the supplied fields.
+    const changes = {
+      applicant: { ...this.pendingEdit?.applicant, ...fields },
+      authority: authority ?? this.pendingEdit?.authority,
+      text: text ?? this.pendingEdit?.text,
+    };
+    const intended = {
+      applicant: { ...this.draft.applicant, ...changes.applicant },
+      authority: changes.authority ?? this.draft.authority,
+      text: changes.text ?? this.draft.text,
+    };
+    if (this.interrupted) return this.retryFill(intended);
     const { application } = this.session;
     const current = this.current;
     if (!current) throw new Error("There is no verified form available to edit. No fields were changed. " + this.nextStep());
@@ -54,13 +97,21 @@ export class Filing {
       return validation(reply("No application details were changed. " + error.message + " Then retry the edit."), error.issues);
     }
     stage("editing the application");
-    const checks = await application.form.fill({ applicant: fields, authority, text });
-    if (authority) this.draft.authority = authority;
-    Object.assign(this.draft.applicant, fields);
-    if (text) this.draft.text = text;
-    const changed = [...Object.keys(fields), authority && "authority", text && "request text"].filter(Boolean);
-    const summary = "Re-entered " + changed.join(", ") + ". ";
-    return this.validate(checks, summary);
+    const { editable } = application.form.checkpoint(this.draft, this.session.email);
+    try {
+      this.pendingEdit = changes;
+      const checks = await application.form.fill(changes);
+      this.pendingEdit = undefined;
+      this.draft = intended;
+      const changed = [...Object.keys(changes.applicant), changes.authority && "authority", changes.text && "request text"].filter(Boolean);
+      return await this.validate(checks, "Re-entered " + changed.join(", ") + ". ");
+    } catch (error) {
+      if (isTimeout(error) && await editable()) {
+        this.current = editable;
+        throw new Error("The edit timed out before submission. The verified form is still open. Retry the edit with the intended changes.");
+      }
+      return this.blocked(error, editable);
+    }
   }
 
   private async validate(checks: FormChecks, summary: string) {

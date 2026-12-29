@@ -17,7 +17,7 @@ export class ApplicantDetails {
     const { activity } = form;
     this.address = new AddressForm(form);
     this.name = new TextBox(named(form.field(/^[\s*]*Name\s*:?$/i), "name", "ApplicantDetails"), activity);
-    this.bpl = new ComboBox(named(form.field(/Below Poverty Line/i, "select"), "belowPovertyLine", "ApplicantDetails"), activity);
+    this.bpl = new ComboBox(named(form.field(/Below Poverty Line/i, "select"), "belowPovertyLine", "ApplicantDetails"), activity, "BPL");
     const email = named(form.field(/^[\s*]*E-?mail[\s-]*ID/i, "input:visible"), "email", "ApplicantDetails");
     const confirm = named(form.field(/Confirm E-?mail/i, "input:visible"), "confirmEmail", "ApplicantDetails");
     this.emails = [["Email", new TextBox(email, activity)], ["Confirm email", new TextBox(confirm, activity)]];

@@ -13,7 +13,7 @@ export class AddressForm {
   constructor(private readonly form: PortalForm) {
     this.pinCode = new TextBox(named(form.field(/Pin\s*code/i), "pinCode", "AddressForm"), form.activity);
     // The State heading also contains a hidden "Country name" caption.
-    this.state = new ComboBox(named(form.root.locator("select#stateId"), "state", "AddressForm"), form.activity);
+    this.state = new ComboBox(named(form.root.locator("select#stateId"), "state", "AddressForm"), form.activity, "State");
   }
 
   private line(number: number) {
@@ -36,8 +36,7 @@ export class AddressForm {
       }
     }
     if (pinCode !== undefined) checks.add("Pin code", await this.pinCode.fill(pinCode ?? ""));
-    // A free-text state may not match a portal option. Let the form report it with the other missing fields.
-    if (state && await this.state.hasOption(state)) checks.add("State", await this.state.fill(state));
+    if (state) checks.add("State", await this.state.fill(state));
   }
 
   async verify({ address, pinCode, state }: Applicant, checks: FormChecks) {
