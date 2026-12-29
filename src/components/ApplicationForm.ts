@@ -8,7 +8,7 @@ import { TextBox } from "./fields/TextBox.js";
 import type { PortalForm } from "./PortalForm.js";
 import { checkFilledForm, FormChecks } from "./ValidationMessages.js";
 
-interface ApplicationChanges {
+export interface ApplicationChanges {
   applicant: ApplicantChanges;
   authority?: Authority;
   text?: string;

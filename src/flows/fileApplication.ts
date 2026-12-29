@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { ApplicationChanges } from "../components/ApplicationForm.js";
 import { FormValidationError, type FormChecks } from "../components/ValidationMessages.js";
 import type { Authority } from "../directory.js";
 import type { ApplicantChanges, Draft } from "../inputs.js";
@@ -15,6 +16,7 @@ const checkStatus = "The verified form changed or submission is uncertain. Check
 
 export class Filing {
   private interrupted?: () => Promise<boolean>;
+  private pendingEdit?: ApplicationChanges;
   private current?: () => Promise<boolean>;
   private review?: { id: string; preview: PreviewPage; hasCaptcha: boolean };
   payment?: Payment;
@@ -67,12 +69,19 @@ export class Filing {
 
   async edit(fields: ApplicantChanges, authority?: Authority, text?: string) {
     stage("checking the application before editing");
-    if (this.interrupted) {
-      return this.retryFill({
-        applicant: { ...this.draft.applicant, ...fields },
-        authority: authority ?? this.draft.authority, text: text ?? this.draft.text,
-      });
-    }
+    // A failed dropdown can leave some changes in Chrome and others still unwritten.
+    // Keep the whole edit and let a correction replace only the supplied fields.
+    const changes = {
+      applicant: { ...this.pendingEdit?.applicant, ...fields },
+      authority: authority ?? this.pendingEdit?.authority,
+      text: text ?? this.pendingEdit?.text,
+    };
+    const intended = {
+      applicant: { ...this.draft.applicant, ...changes.applicant },
+      authority: changes.authority ?? this.draft.authority,
+      text: changes.text ?? this.draft.text,
+    };
+    if (this.interrupted) return this.retryFill(intended);
     const { application } = this.session;
     const current = this.current;
     if (!current) throw new Error("There is no verified form available to edit. No fields were changed. " + this.nextStep());
@@ -90,11 +99,11 @@ export class Filing {
     stage("editing the application");
     const { editable } = application.form.checkpoint(this.draft, this.session.email);
     try {
-      const checks = await application.form.fill({ applicant: fields, authority, text });
-      if (authority) this.draft.authority = authority;
-      Object.assign(this.draft.applicant, fields);
-      if (text) this.draft.text = text;
-      const changed = [...Object.keys(fields), authority && "authority", text && "request text"].filter(Boolean);
+      this.pendingEdit = changes;
+      const checks = await application.form.fill(changes);
+      this.pendingEdit = undefined;
+      this.draft = intended;
+      const changed = [...Object.keys(changes.applicant), changes.authority && "authority", changes.text && "request text"].filter(Boolean);
       return await this.validate(checks, "Re-entered " + changed.join(", ") + ". ");
     } catch (error) {
       if (isTimeout(error) && await editable()) {
